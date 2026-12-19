@@ -1,3 +1,4 @@
+pub mod app;
 pub mod backends;
 pub mod cache;
 pub mod capture;
@@ -10,7 +11,5 @@ pub mod render;
 pub mod secrets;
 
 pub fn run() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+    app::run_tray();
 }

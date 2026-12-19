@@ -1,0 +1,338 @@
+use crate::backends::openai_compat::{groq, openrouter};
+use crate::backends::opencode::OpenCodeBackend;
+use crate::backends::{Backend, Chain};
+use crate::cache::{DEFAULT_CAPACITY, ResultCache};
+use crate::capture::{CaptureError, Target, capture, foreground_target, paste_back};
+use crate::config::{BackendKind, Config, config_dir};
+use crate::contract::Answer;
+use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
+use crate::gate::{GateToken, TriggerGate};
+use crate::secrets;
+use serde_json::json;
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{TrayIcon, TrayIconBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+static GATE: LazyLock<TriggerGate> = LazyLock::new(TriggerGate::default);
+
+pub struct Session {
+    pub target: Target,
+    pub original: Option<String>,
+    _token: GateToken<'static>,
+}
+
+pub struct AppState {
+    pub enhancer: RwLock<Arc<Enhancer>>,
+    pub session: Mutex<Option<Session>>,
+    pub config: Config,
+    pub exit_on_close: bool,
+    pub last_state: Mutex<Option<serde_json::Value>>,
+}
+
+pub fn load_config() -> (Config, Option<String>) {
+    match Config::load_or_create(&config_dir().join("config.toml")) {
+        Ok(c) => (c, None),
+        Err(e) => (Config::default(), Some(format!("config.toml has an error, using defaults: {e}"))),
+    }
+}
+
+pub fn build_enhancer(config: &Config) -> Enhancer {
+    let mut backends: Vec<Box<dyn Backend>> = Vec::new();
+    for kind in &config.backend_order {
+        match kind {
+            BackendKind::Groq => {
+                if let Some(key) = secrets::get_key("groq") {
+                    backends.push(Box::new(groq(key, None)));
+                }
+            }
+            BackendKind::Opencode => {
+                backends.push(Box::new(OpenCodeBackend::new(config.opencode_models.clone(), Arc::from(SYSTEM_PROMPT))));
+            }
+            BackendKind::Openrouter => {
+                if let Some(key) = secrets::get_key("openrouter") {
+                    backends.push(Box::new(openrouter(key, config.openrouter_models.clone(), None)));
+                }
+            }
+        }
+    }
+    let cache = ResultCache::load(config_dir().join("cache.json"), DEFAULT_CAPACITY);
+    Enhancer::new(Chain::new(backends), cache, config.clone())
+}
+
+fn emit_state(app: &AppHandle, payload: serde_json::Value) {
+    *app.state::<AppState>().last_state.lock().expect("state lock") = Some(payload.clone());
+    let _ = app.emit_to("popup", "popup-state", payload);
+}
+
+fn show_popup_near_cursor(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("popup") else { return };
+    if let Ok(cursor) = app.cursor_position() {
+        let size = win.outer_size().unwrap_or_default();
+        let (mut x, mut y) = (cursor.x as i32 + 12, cursor.y as i32 + 12);
+        if let Ok(Some(m)) = app.monitor_from_point(cursor.x, cursor.y) {
+            let (mx, my) = (m.position().x, m.position().y);
+            let (mw, mh) = (m.size().width as i32, m.size().height as i32);
+            x = x.min(mx + mw - size.width as i32 - 8).max(mx + 8);
+            y = y.min(my + mh - size.height as i32 - 8).max(my + 8);
+        }
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
+pub fn show_error(app: &AppHandle, message: &str) {
+    show_popup_near_cursor(app);
+    emit_state(app, json!({"kind": "error", "message": message}));
+}
+
+fn describe(e: &EnhanceError) -> String {
+    match e {
+        EnhanceError::AllFailed(c) => {
+            let lines: Vec<String> = c.attempts.iter().map(|(n, r)| format!("{n}: {r}")).collect();
+            format!("Every backend failed. Your text was not changed.\n{}", lines.join("\n"))
+        }
+        other => format!("{other}. Your text was not changed."),
+    }
+}
+
+fn update_tray(app: &AppHandle, outcome: &EnhanceOutcome) {
+    if let EnhanceOutcome::Result { backend, quota, .. } = outcome {
+        let q = quota
+            .as_ref()
+            .and_then(|q| Some(format!(" {}/{}", q.remaining?, q.limit?)))
+            .unwrap_or_default();
+        if let Some(tray) = app.try_state::<TrayIcon>() {
+            let _ = tray.set_tooltip(Some(format!("Prompt Enhancer - {backend}{q}")));
+        }
+    }
+}
+
+pub async fn run_enhance(app: AppHandle, original: String, answers: Vec<Answer>) {
+    let state = app.state::<AppState>();
+    let enhancer = state.enhancer.read().expect("enhancer lock").clone();
+    emit_state(&app, json!({"kind": "loading"}));
+    match enhancer.enhance(&EnhanceInput { original, answers }).await {
+        Ok(outcome) => {
+            update_tray(&app, &outcome);
+            emit_state(&app, serde_json::to_value(&outcome).unwrap_or_default());
+        }
+        Err(e) => emit_state(&app, json!({"kind": "error", "message": describe(&e)})),
+    }
+}
+
+pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let t = target.clone();
+        let captured = tauri::async_runtime::spawn_blocking(move || capture(&t))
+            .await
+            .unwrap_or_else(|e| Err(CaptureError::Os(e.to_string())));
+        let state = app.state::<AppState>();
+        match captured {
+            Ok(text) => {
+                *state.session.lock().expect("session lock") =
+                    Some(Session { target, original: Some(text.clone()), _token: token });
+                show_popup_near_cursor(&app);
+                run_enhance(app.clone(), text, vec![]).await;
+            }
+            Err(e) => {
+                *state.session.lock().expect("session lock") = Some(Session { target, original: None, _token: token });
+                show_error(&app, &e.to_string());
+            }
+        }
+    });
+}
+
+fn on_hotkey(app: &AppHandle) {
+    let Some(token) = GATE.try_enter() else { return };
+    let target = match foreground_target() {
+        Ok(t) => t,
+        Err(_) => return,
+    };
+    if let Target::Window { exe, .. } = &target {
+        let disabled = &app.state::<AppState>().config.disabled_apps;
+        if disabled.iter().any(|d| d.eq_ignore_ascii_case(exe)) {
+            return;
+        }
+    }
+    start_session(app, target, token);
+}
+
+pub fn gate_token() -> Option<GateToken<'static>> {
+    GATE.try_enter()
+}
+
+fn close_popup(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("popup") {
+        let _ = win.hide();
+    }
+    let state = app.state::<AppState>();
+    state.session.lock().expect("session lock").take();
+    state.last_state.lock().expect("state lock").take();
+    if state.exit_on_close {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+async fn submit_answers(app: AppHandle, state: State<'_, AppState>, answers: Vec<Answer>) -> Result<(), String> {
+    let original = state.session.lock().expect("session lock").as_ref().and_then(|s| s.original.clone());
+    let Some(original) = original else { return Err("no prompt to enhance".into()) };
+    run_enhance(app, original, answers).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn keep(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
+    let target = state.session.lock().expect("session lock").as_ref().map(|s| s.target.clone());
+    let Some(target) = target else { return Err("nothing to replace".into()) };
+    if let Some(win) = app.get_webview_window("popup") {
+        let _ = win.hide();
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || paste_back(&target, &text))
+        .await
+        .map_err(|e| e.to_string())?;
+    match result {
+        Ok(()) => {
+            close_popup(&app);
+            Ok(())
+        }
+        Err(e) => {
+            show_error(&app, &e.to_string());
+            Err(e.to_string())
+        }
+    }
+}
+
+#[tauri::command]
+fn current_state(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    state.last_state.lock().expect("state lock").clone()
+}
+
+#[tauri::command]
+fn discard(app: AppHandle) {
+    close_popup(&app);
+}
+
+#[tauri::command]
+fn save_keys(state: State<'_, AppState>, groq: Option<String>, openrouter: Option<String>) -> Result<(), String> {
+    if let Some(k) = groq.filter(|k| !k.trim().is_empty()) {
+        secrets::set_key("groq", &k)?;
+    }
+    if let Some(k) = openrouter.filter(|k| !k.trim().is_empty()) {
+        secrets::set_key("openrouter", &k)?;
+    }
+    *state.enhancer.write().expect("enhancer lock") = Arc::new(build_enhancer(&state.config));
+    Ok(())
+}
+
+fn open_keys_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("keys") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(app, "keys", WebviewUrl::App("keys.html".into()))
+        .title("Prompt Enhancer - API keys")
+        .inner_size(460.0, 300.0)
+        .resizable(false)
+        .build();
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let keys = MenuItem::with_id(app, "keys", "Set API keys...", true, None::<&str>)?;
+    let config = MenuItem::with_id(app, "config", "Open config file", true, None::<&str>)?;
+    let start = CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, autostart, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&keys, &config, &start, &sep, &quit])?;
+    let tray = TrayIconBuilder::with_id("main")
+        .icon(app.default_window_icon().cloned().expect("app icon"))
+        .tooltip("Prompt Enhancer")
+        .menu(&menu)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "keys" => open_keys_window(app),
+            "config" => {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &config_dir().join("config.toml").to_string_lossy()])
+                    .spawn();
+            }
+            "autostart" => {
+                let al = app.autolaunch();
+                let _ = if al.is_enabled().unwrap_or(false) { al.disable() } else { al.enable() };
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    app.manage(tray);
+    Ok(())
+}
+
+fn already_running() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::w;
+    unsafe {
+        let handle = CreateMutexW(None, true, w!("Local\\PromptEnhancerTray"));
+        // The handle is intentionally leaked: the mutex must live as long as the process.
+        handle.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
+pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state])
+}
+
+pub fn run_tray() {
+    if already_running() {
+        return;
+    }
+    let (config, config_error) = load_config();
+    secrets::import_groq_from_env();
+    let state = AppState {
+        enhancer: RwLock::new(Arc::new(build_enhancer(&config))),
+        session: Mutex::new(None),
+        config: config.clone(),
+        exit_on_close: false,
+        last_state: Mutex::new(None),
+    };
+    let hotkey = config.hotkey.clone();
+    base_builder(state)
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        on_hotkey(app);
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            build_tray(&handle)?;
+            if let Err(e) = handle.global_shortcut().register(hotkey.as_str()) {
+                show_error(&handle, &format!("Hotkey {hotkey} is taken or invalid ({e}) - change it in config.toml"));
+            } else if let Some(msg) = config_error {
+                show_error(&handle, &msg);
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
