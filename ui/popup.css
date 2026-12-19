@@ -107,6 +107,10 @@ button.primary { background: var(--pencil); border-color: var(--pencil); color: 
 button:hover { filter: brightness(0.96); }
 kbd { font: 11px var(--ui); opacity: .75; margin-left: 4px; }
 
+.preview {
+  flex: 1; margin: 0; overflow: auto; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 12px/1.5 var(--mono); color: var(--muted); background: var(--sheet); border: 1px solid var(--line); border-radius: 4px;
+}
 .error-text { flex: 1; margin: 0; white-space: pre-wrap; overflow: auto; max-width: 70ch; }
 
 :focus-visible { outline: 2px solid var(--pencil); outline-offset: 2px; }

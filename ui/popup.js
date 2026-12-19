@@ -92,6 +92,12 @@ function render(state) {
     case "result":
       renderResult(state);
       break;
+    case "confirm":
+      $("confirm-preview").textContent = state.preview + (state.chars > state.preview.length ? "\n..." : "");
+      $("confirm-meta").textContent = `${state.chars} characters`;
+      show("confirm", "Send this text?");
+      $("send").focus();
+      break;
     case "error":
       $("error-text").textContent = state.message;
       show("error", "Nothing was changed");
@@ -132,6 +138,11 @@ $("qform").addEventListener("submit", (e) => { e.preventDefault(); send(false); 
 $("keep").addEventListener("click", keep);
 $("discard").addEventListener("click", discard);
 $("close").addEventListener("click", discard);
+$("cancel").addEventListener("click", discard);
+$("send").addEventListener("click", () => {
+  show("loading", "Improving your prompt");
+  invoke("confirm_send").catch((e) => render({ kind: "error", message: String(e) }));
+});
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -141,6 +152,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (view === "result") keep();
     else if (view === "questions") send(false);
+    else if (view === "confirm") $("send").click();
   }
 });
 

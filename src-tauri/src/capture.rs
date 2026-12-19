@@ -47,6 +47,45 @@ fn split_reply(contents: &str) -> (&str, &str) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Focus {
+    Editable,
+    NotEditable,
+    Unknown,
+}
+
+const UIA_EDIT: i32 = 50004;
+
+pub fn classify_focus(control_type: Option<i32>, value_read_only: Option<bool>) -> Focus {
+    match (control_type, value_read_only) {
+        (_, Some(true)) => Focus::NotEditable,
+        (_, Some(false)) => Focus::Editable,
+        (Some(UIA_EDIT), None) => Focus::Editable,
+        (Some(_), None) => Focus::NotEditable,
+        (None, None) => Focus::Unknown,
+    }
+}
+
+// Ctrl+A outside a text box selects the whole page, so the hotkey must know what has focus before copying.
+pub fn focused_element() -> Focus {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(uia) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else {
+            return Focus::Unknown;
+        };
+        let Ok(element) = uia.GetFocusedElement() else { return Focus::Unknown };
+        let control_type = element.CurrentControlType().ok().map(|c| c.0);
+        let read_only = element
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .ok()
+            .and_then(|v| v.CurrentIsReadOnly().ok())
+            .map(|b| b.as_bool());
+        classify_focus(control_type, read_only)
+    }
+}
+
 const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
 const VK_A: u16 = 0x41;
 const VK_C: u16 = 0x43;
@@ -283,6 +322,37 @@ mod tests {
         assert_eq!(capture(&t).unwrap(), "fix the bug");
         paste_back(&t, "<task>Fix the bug.</task>").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{head}<task>Fix the bug.</task>"));
+    }
+
+    #[test]
+    fn edit_control_is_editable() {
+        assert_eq!(classify_focus(Some(50004), None), Focus::Editable);
+    }
+
+    #[test]
+    fn read_only_edit_is_not_editable() {
+        assert_eq!(classify_focus(Some(50004), Some(true)), Focus::NotEditable);
+    }
+
+    #[test]
+    fn element_with_writable_value_is_editable() {
+        assert_eq!(classify_focus(Some(50030), Some(false)), Focus::Editable);
+    }
+
+    #[test]
+    fn web_page_document_is_not_editable() {
+        assert_eq!(classify_focus(Some(50030), None), Focus::NotEditable);
+    }
+
+    #[test]
+    fn unreadable_focus_is_unknown() {
+        assert_eq!(classify_focus(None, None), Focus::Unknown);
+    }
+
+    #[test]
+    #[ignore]
+    fn live_focus_probe() {
+        println!("focused element: {:?}", focused_element());
     }
 
     #[test]

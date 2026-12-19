@@ -9,7 +9,7 @@ name = "prompt_enhancer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 arboard = "3.7.0"
@@ -28,7 +28,7 @@ tauri-plugin-global-shortcut = "2"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["process", "time", "rt"] }
 toml = "1.2.3"
-windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_Security"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_Security", "Win32_UI_Accessibility", "Win32_System_Com"] }
 windows-registry = "0.101.0"
 
 [dev-dependencies]

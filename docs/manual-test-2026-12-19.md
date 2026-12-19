@@ -15,7 +15,7 @@ Build: debug, `src-tauri/target/debug/prompt-enhancer.exe`.
 
 ## Found
 
-- Pressing the hotkey when the focus is not in a text box (for example a web page) selects and sends the whole page. Must be fixed before daily use.
+- Pressing the hotkey when the focus is not in a text box (for example a web page) selected and sent the whole page. Fixed: the app now asks Windows UI Automation what has focus, and anything that is not a confirmed text box gets a "Send this text?" step with a preview. UI Automation reported a Chrome page as not editable (checked live).
 
 ## Still to run by hand (plan Task 12, step 3)
 
@@ -27,3 +27,5 @@ Build: debug, `src-tauri/target/debug/prompt-enhancer.exe`.
 6. Invalid Groq key: result still arrives, footer says `opencode` (OpenCode free limit was reached on 2026-12-19, so this may show an error instead).
 7. `chrome.exe` in `disabled_apps`, restart: hotkey does nothing in Chrome.
 8. Arabic or French accented text survives Keep where the enhancer did not touch it.
+9. claude.ai and Claude Desktop message boxes: the hotkey goes straight to the result, with no "Send this text?" step. If the step appears there, UI Automation does not report that box as editable.
+10. Hotkey on a web page with no text box focused: "Send this text?" appears; Cancel sends nothing.
