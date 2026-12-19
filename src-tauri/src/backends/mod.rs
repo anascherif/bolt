@@ -118,6 +118,7 @@ impl Chain {
 pub mod testing;
 
 pub mod openai_compat;
+pub mod opencode;
 
 #[cfg(test)]
 mod tests {
