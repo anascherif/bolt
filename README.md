@@ -1,0 +1,80 @@
+# Prompt Enhancer
+
+A small Windows tray app. Type a prompt anywhere (Claude Desktop, claude.ai in a browser, Claude Code), press a hotkey, and it rewrites the prompt into a clear, structured one. A popup shows what changed and lets you keep or discard the result.
+
+The rewrite only reorganises and clarifies what you wrote. It does not add technologies, features, design choices or numbers you did not mention. When something important is missing, it asks you instead, and anything you skip is passed on as "Before you start, ask me about: ...".
+
+## How it works
+
+1. Press `Ctrl+Shift+Space` with the cursor in a text box. If the cursor is not in a text box (for example on a web page), the popup shows what was copied and asks before sending anything.
+2. The app copies the text (your clipboard is restored afterwards), removes secrets such as API keys and passwords, and sends it to a free model.
+3. The popup shows either a few questions or the result:
+   - "What changed" lists every change. A change whose quote cannot be found in your text is marked "Not in your text". A file path, URL, secret or piece of code in backticks that you wrote but the result left out is marked "Left out".
+   - The result is editable.
+   - Keep (`Ctrl+Enter`) replaces your text. Discard (`Esc`) leaves it as it was. If you switched window or tab in the meantime, Keep puts the result on the clipboard instead of pasting it. After "Send this text?", the result is pasted and also left on the clipboard.
+
+The hotkey does nothing harmful in a terminal (Windows Terminal, cmd, PowerShell and others): it shows a message instead, because the Ctrl+C it would send stops the running program. It cannot recognise the VS Code integrated terminal, so do not press it there.
+
+Backends are tried in this order, moving to the next when one fails or hits its rate limit:
+
+| Backend | Model | Notes |
+|---|---|---|
+| Groq | `openai/gpt-oss-120b` | About one second per prompt. Free tier: about 8,000 tokens a minute, so roughly 3 to 4 prompts a minute. |
+| OpenCode | `big-pickle`, then `deepseek-v4.1-flash-free` | Runs through the local `opencode` CLI (`npm i -g opencode-ai`). Slower (5 to 10 s) and has its own free usage limit. |
+| OpenRouter | your `:free` models | Optional, off unless you add a key and models. |
+
+Results are cached, so enhancing the same text twice does not spend a request.
+
+## Memory
+
+Measured on 2026-12-19 after 5 minutes idle (release build):
+
+| Part | Private memory | Working set |
+|---|---|---|
+| `prompt-enhancer.exe` | 4.7 MB | 38.4 MB |
+| WebView2 for the popup (6 processes) | 132.2 MB | 329.4 MB |
+
+The popup's web view is created at start and kept hidden so it opens instantly. Creating it only when the hotkey is pressed would free the WebView2 memory while idle, at the cost of a slower first frame.
+
+## Install
+
+1. Run `Prompt Enhancer_0.1.0_x64-setup.exe`.
+2. Get a free Groq key at https://console.groq.com/keys.
+3. Right-click the tray icon, choose `Set API keys...`, and paste the key. Keys are stored in Windows Credential Manager, never in a file. If `GROQ_API_KEY` is set in your environment, it is imported on first start.
+4. Optional: tick `Start with Windows` in the tray menu.
+
+## Claude Code
+
+Ctrl+A does not select the input in a terminal, so Claude Code uses its external editor instead: set `EDITOR` to the enhancer and press Ctrl+G. See [docs/claude-code-setup.md](docs/claude-code-setup.md).
+
+## Configuration
+
+`%APPDATA%\prompt-enhancer\config.toml`, opened from the tray menu. Restart the app after changing it. Setting `PE_CONFIG_DIR` makes the app use another folder for its config and cache; the tests use this.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `hotkey` | `"Ctrl+Shift+Space"` | Global shortcut |
+| `backend_order` | `["groq", "opencode", "openrouter"]` | Order in which backends are tried |
+| `opencode_models` | `["big-pickle", "deepseek-v4.1-flash-free"]` | OpenCode models, in order |
+| `openrouter_models` | `[]` | Up to 3 models ending in `:free` |
+| `output_format` | `"xml"` | `"xml"` or `"markdown"` |
+| `ask_questions` | `true` | Ask before rewriting a vague prompt |
+| `max_questions` | `4` | 1 to 4 |
+| `working_rules` | `true` | Add "ask before assuming, list assumptions, verify" to every result |
+| `disabled_apps` | `[]` | Exe names where the hotkey does nothing, such as `"chrome.exe"` |
+| `fallback_editor` | `"notepad.exe"` | Editor used when `--edit` gets a file that is not a Claude Code prompt |
+
+## Privacy
+
+- API keys, tokens, passwords and private keys are replaced with placeholders such as `[[SECRET_1]]` before anything is sent, and put back in the result on your machine.
+- Your prompt text is sent to the backend that answers: Groq, OpenCode or OpenRouter, under their own terms. OpenCode says Big Pickle prompts "may be used to improve the model". `deepseek-v4.1-flash-free` on OpenCode is zero-retention.
+- OpenCode runs in its own folder under `%APPDATA%\prompt-enhancer\sandbox`, with every tool turned off. It does not see your files, your OpenCode history or your skills.
+
+## Development
+
+```
+cd src-tauri
+cargo test --lib            # unit tests
+cargo run --bin eval -- --backend groq   # 20-case quality check, uses about 26 Groq requests
+cargo tauri build           # installer in target/release/bundle/nsis
+```

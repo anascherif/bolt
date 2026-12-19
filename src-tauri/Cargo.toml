@@ -1,0 +1,36 @@
+[package]
+name = "prompt-enhancer"
+version = "0.1.0"
+edition = "2024"
+default-run = "prompt-enhancer"
+
+[lib]
+name = "prompt_enhancer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+arboard = "3.7.0"
+async-trait = "0.1.92"
+dirs = "7.0.0"
+hex = "0.4.3"
+keyring = "4.2.0"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls", "charset", "http2"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["process", "time", "rt"] }
+toml = "1.2.3"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_Security", "Win32_UI_Accessibility", "Win32_System_Com"] }
+windows-registry = "0.101.0"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6.5"
