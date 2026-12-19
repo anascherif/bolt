@@ -5,7 +5,7 @@ edition = "2024"
 default-run = "prompt-enhancer"
 
 [lib]
-name = "prompt_enhancer"
+name = "prompt_enhancer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
