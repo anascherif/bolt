@@ -1,6 +1,5 @@
 use super::{Backend, BackendError, BackendReply, EnhanceRequest, Quota, REPAIR_MESSAGE};
 use serde_json::{Value, json};
-use std::sync::Arc;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -140,6 +139,7 @@ impl Backend for OpenAiCompat {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use super::*;
     use serde_json::json;
     use wiremock::matchers::{body_partial_json, header, method, path};
