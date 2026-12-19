@@ -117,6 +117,8 @@ impl Chain {
 #[cfg(test)]
 pub mod testing;
 
+pub mod openai_compat;
+
 #[cfg(test)]
 mod tests {
     use super::testing::FakeBackend;
