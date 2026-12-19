@@ -2,7 +2,9 @@ use crate::backends::openai_compat::{groq, openrouter};
 use crate::backends::opencode::OpenCodeBackend;
 use crate::backends::{Backend, Chain};
 use crate::cache::{DEFAULT_CAPACITY, ResultCache};
-use crate::capture::{CaptureError, Target, capture, foreground_target, is_claude_code_prompt_file, paste_back};
+use crate::capture::{
+    CaptureError, Focus, Target, capture, focused_element, foreground_target, is_claude_code_prompt_file, paste_back,
+};
 use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
@@ -129,16 +131,27 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let t = target.clone();
-        let captured = tauri::async_runtime::spawn_blocking(move || capture(&t))
-            .await
-            .unwrap_or_else(|e| Err(CaptureError::Os(e.to_string())));
+        let captured = tauri::async_runtime::spawn_blocking(move || {
+            let focus = match t {
+                Target::File(_) => Focus::Editable,
+                Target::Window { .. } => focused_element(),
+            };
+            capture(&t).map(|text| (text, focus))
+        })
+        .await
+        .unwrap_or_else(|e| Err(CaptureError::Os(e.to_string())));
         let state = app.state::<AppState>();
         match captured {
-            Ok(text) => {
+            Ok((text, focus)) => {
                 *state.session.lock().expect("session lock") =
                     Some(Session { target, original: Some(text.clone()), _token: token });
                 show_popup_near_cursor(&app);
-                run_enhance(app.clone(), text, vec![]).await;
+                if focus == Focus::Editable {
+                    run_enhance(app.clone(), text, vec![]).await;
+                } else {
+                    let preview: String = text.chars().take(600).collect();
+                    emit_state(&app, json!({"kind": "confirm", "preview": preview, "chars": text.chars().count()}));
+                }
             }
             Err(e) => {
                 *state.session.lock().expect("session lock") = Some(Session { target, original: None, _token: token });
@@ -207,6 +220,14 @@ async fn keep(app: AppHandle, state: State<'_, AppState>, text: String) -> Resul
             Err(e.to_string())
         }
     }
+}
+
+#[tauri::command]
+async fn confirm_send(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let original = state.session.lock().expect("session lock").as_ref().and_then(|s| s.original.clone());
+    let Some(original) = original else { return Err("no text to send".into()) };
+    run_enhance(app, original, vec![]).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -289,7 +310,7 @@ fn already_running() -> bool {
 pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .manage(state)
-        .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state])
+        .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state, confirm_send])
 }
 
 pub fn run_tray() {
