@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod contract;
 pub mod redact;
 pub mod render;
