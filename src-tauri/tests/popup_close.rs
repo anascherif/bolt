@@ -21,7 +21,7 @@ fn visible_popup_of(pid: u32) -> Option<HWND> {
         let mut buf = [0u16; 64];
         let len = unsafe { GetWindowTextW(h, &mut buf) };
         let title = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
-        if owner == search.pid && title == "Prompt Enhancer" && unsafe { IsWindowVisible(h) }.as_bool() {
+        if owner == search.pid && title == "Bolt" && unsafe { IsWindowVisible(h) }.as_bool() {
             search.found = Some(h);
             return false.into();
         }
@@ -43,7 +43,7 @@ fn alt_f4_on_popup_hides_it_instead_of_destroying_it() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.toml"), "hotkey = \"NotAKey+Nothing\"\n").unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_prompt-enhancer"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bolt"))
         .env("PE_CONFIG_DIR", &dir)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()

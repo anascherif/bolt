@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Prompt Enhancer",
+  "productName": "Bolt",
   "version": "0.1.0",
-  "identifier": "com.local.promptenhancer",
+  "identifier": "com.local.bolt",
   "build": {
     "frontendDist": "../ui"
   },
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "popup",
-        "title": "Prompt Enhancer",
+        "title": "Bolt",
         "visible": false,
         "decorations": false,
         "alwaysOnTop": true,

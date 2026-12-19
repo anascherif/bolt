@@ -39,6 +39,7 @@ pub struct AppState {
 }
 
 pub fn load_config() -> (Config, Option<String>) {
+    crate::config::migrate_legacy_config_dir();
     match Config::load_or_create(&config_dir().join("config.toml")) {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(format!("config.toml has an error, using defaults: {e}"))),
@@ -119,7 +120,7 @@ fn update_tray(app: &AppHandle, outcome: &EnhanceOutcome) {
             .and_then(|q| Some(format!(" {}/{}", q.remaining?, q.limit?)))
             .unwrap_or_default();
         if let Some(tray) = app.try_state::<TrayIcon>() {
-            let _ = tray.set_tooltip(Some(format!("Prompt Enhancer - {backend}{q}")));
+            let _ = tray.set_tooltip(Some(format!("Bolt - {backend}{q}")));
         }
     }
 }
@@ -275,7 +276,7 @@ fn open_keys_window(app: &AppHandle) {
         return;
     }
     let _ = WebviewWindowBuilder::new(app, "keys", WebviewUrl::App("keys.html".into()))
-        .title("Prompt Enhancer - API keys")
+        .title("Bolt - API keys")
         .inner_size(460.0, 300.0)
         .resizable(false)
         .build();
@@ -291,7 +292,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&keys, &config, &start, &sep, &quit])?;
     let tray = TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("app icon"))
-        .tooltip("Prompt Enhancer")
+        .tooltip("Bolt")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "keys" => open_keys_window(app),
@@ -317,7 +318,7 @@ fn already_running() -> bool {
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::core::w;
     unsafe {
-        let handle = CreateMutexW(None, true, w!("Local\\PromptEnhancerTray"));
+        let handle = CreateMutexW(None, true, w!("Local\\BoltTray"));
         // The handle is intentionally leaked: the mutex must live as long as the process.
         handle.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS
     }

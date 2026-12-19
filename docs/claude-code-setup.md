@@ -17,7 +17,7 @@ Read from the installed Claude Code binary on 2026-12-19, not yet watched live:
 Set the editor for your user account, in PowerShell:
 
 ```powershell
-[Environment]::SetEnvironmentVariable('EDITOR', "`"$env:LOCALAPPDATA\Prompt Enhancer\prompt-enhancer.exe`" --edit", 'User')
+[Environment]::SetEnvironmentVariable('EDITOR', "`"$env:LOCALAPPDATA\Bolt\bolt.exe`" --edit", 'User')
 ```
 
 Restart the terminal, start Claude Code, type a prompt and press Ctrl+G. The popup opens. Keep writes the result back into Claude Code's input. Discard leaves it as it was.

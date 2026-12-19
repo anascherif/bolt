@@ -1,4 +1,4 @@
-# Prompt Enhancer
+# Bolt
 
 A small Windows tray app. Type a prompt anywhere (Claude Desktop, claude.ai in a browser, Claude Code), press a hotkey, and it rewrites the prompt into a clear, structured one. A popup shows what changed and lets you keep or discard the result.
 
@@ -31,14 +31,14 @@ Measured on 2026-12-19 after 5 minutes idle (release build):
 
 | Part | Private memory | Working set |
 |---|---|---|
-| `prompt-enhancer.exe` | 4.7 MB | 38.4 MB |
+| `bolt.exe` | 4.7 MB | 38.4 MB |
 | WebView2 for the popup (6 processes) | 132.2 MB | 329.4 MB |
 
 The popup's web view is created at start and kept hidden so it opens instantly. Creating it only when the hotkey is pressed would free the WebView2 memory while idle, at the cost of a slower first frame.
 
 ## Install
 
-1. Run `Prompt Enhancer_0.1.0_x64-setup.exe`.
+1. Run `Bolt_0.1.0_x64-setup.exe`. It installs to `%LOCALAPPDATA%\Bolt` for your user only.
 2. Get a free Groq key at https://console.groq.com/keys.
 3. Right-click the tray icon, choose `Set API keys...`, and paste the key. Keys are stored in Windows Credential Manager, never in a file. If `GROQ_API_KEY` is set in your environment, it is imported on first start.
 4. Optional: tick `Start with Windows` in the tray menu.
@@ -49,7 +49,7 @@ Ctrl+A does not select the input in a terminal, so Claude Code uses its external
 
 ## Configuration
 
-`%APPDATA%\prompt-enhancer\config.toml`, opened from the tray menu. Restart the app after changing it. Setting `PE_CONFIG_DIR` makes the app use another folder for its config and cache; the tests use this.
+`%APPDATA%\bolt\config.toml`, opened from the tray menu. A config from the earlier name, `%APPDATA%\prompt-enhancer`, is moved there on first start. Restart the app after changing it. Setting `PE_CONFIG_DIR` makes the app use another folder for its config and cache; the tests use this.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -68,7 +68,7 @@ Ctrl+A does not select the input in a terminal, so Claude Code uses its external
 
 - API keys, tokens, passwords and private keys are replaced with placeholders such as `[[SECRET_1]]` before anything is sent, and put back in the result on your machine.
 - Your prompt text is sent to the backend that answers: Groq, OpenCode or OpenRouter, under their own terms. OpenCode says Big Pickle prompts "may be used to improve the model". `deepseek-v4.1-flash-free` on OpenCode is zero-retention.
-- OpenCode runs in its own folder under `%APPDATA%\prompt-enhancer\sandbox`, with every tool turned off. It does not see your files, your OpenCode history or your skills.
+- OpenCode runs in its own folder under `%APPDATA%\bolt\sandbox`, with every tool turned off. It does not see your files, your OpenCode history or your skills.
 
 ## Development
 

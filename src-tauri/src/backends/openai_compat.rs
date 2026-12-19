@@ -22,7 +22,7 @@ pub struct OpenAiCompat {
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
-        .user_agent("prompt-enhancer")
+        .user_agent("bolt")
         .build()
         .expect("http client builds")
 }

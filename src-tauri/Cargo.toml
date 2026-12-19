@@ -1,11 +1,11 @@
 [package]
-name = "prompt-enhancer"
+name = "bolt"
 version = "0.1.0"
 edition = "2024"
-default-run = "prompt-enhancer"
+default-run = "bolt"
 
 [lib]
-name = "prompt_enhancer_lib"
+name = "bolt_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

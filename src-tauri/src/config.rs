@@ -106,11 +106,26 @@ pub fn config_dir() -> PathBuf {
     config_dir_from(std::env::var_os("PE_CONFIG_DIR"))
 }
 
+// The app was called Prompt Enhancer before it became Bolt; keep the user's config, cache and sandbox.
+pub fn migrate_config_dir(old: &std::path::Path, new: &std::path::Path) {
+    if old.is_dir() && !new.exists() {
+        let _ = std::fs::rename(old, new);
+    }
+}
+
+pub fn migrate_legacy_config_dir() {
+    if std::env::var_os("PE_CONFIG_DIR").is_none()
+        && let Some(base) = dirs::config_dir()
+    {
+        migrate_config_dir(&base.join("prompt-enhancer"), &base.join("bolt"));
+    }
+}
+
 fn config_dir_from(override_dir: Option<std::ffi::OsString>) -> PathBuf {
     if let Some(dir) = override_dir.filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
-    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("prompt-enhancer")
+    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("bolt")
 }
 
 #[cfg(test)]
@@ -131,7 +146,32 @@ mod tests {
 
     #[test]
     fn empty_override_is_ignored() {
-        assert!(config_dir_from(Some("".into())).ends_with("prompt-enhancer"));
+        assert!(config_dir_from(Some("".into())).ends_with("bolt"));
+    }
+
+    #[test]
+    fn old_config_dir_is_moved_to_the_new_name() {
+        let root = std::env::temp_dir().join(format!("pe-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("prompt-enhancer"), root.join("bolt"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.toml"), "hotkey = \"Ctrl+Shift+Space\"\n").unwrap();
+        migrate_config_dir(&old, &new);
+        assert!(new.join("config.toml").exists());
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn existing_new_config_dir_is_left_alone() {
+        let root = std::env::temp_dir().join(format!("pe-migrate2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("prompt-enhancer"), root.join("bolt"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("config.toml"), "new").unwrap();
+        migrate_config_dir(&old, &new);
+        assert_eq!(std::fs::read_to_string(new.join("config.toml")).unwrap(), "new");
+        assert!(old.exists());
     }
 
     #[test]
