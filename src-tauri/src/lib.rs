@@ -1,3 +1,4 @@
+pub mod contract;
 pub mod redact;
 
 pub fn run() {
