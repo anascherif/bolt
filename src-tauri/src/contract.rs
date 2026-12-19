@@ -124,6 +124,7 @@ static VERBATIM: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"`([^`\n]+)`",
         r#"(https?://[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])"#,
         r"(\[\[SECRET_\d+\]\])",
+        r"\b([A-Z][A-Z0-9]{1,9}-\d+)\b",
         r"((?:[A-Za-z]:\\|\.{1,2}/|~/|/)?(?:[\w.-]+[/\\])+[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})\b",
     ]
     .iter()
@@ -135,7 +136,7 @@ fn collapse(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Code, paths, URLs and secret placeholders from the person's text that the rewrite no longer contains.
+/// Code, paths, URLs, ticket IDs and secret placeholders from the person's text that the rewrite no longer contains.
 /// Whitespace is ignored so re-indented code still counts as kept.
 pub fn missing_verbatim(original: &str, output: &str) -> Vec<String> {
     let mut tokens: Vec<String> = FENCED.captures_iter(original).map(|c| c[1].trim().to_string()).collect();
@@ -196,6 +197,17 @@ mod tests {
     fn dropped_code_block_is_missing() {
         let original = "fix this:\n```\nlet x = y.unwrap();\n```";
         assert_eq!(missing_verbatim(original, "Fix the unwrap."), vec!["let x = y.unwrap();"]);
+    }
+
+    #[test]
+    fn dropped_ticket_id_is_missing() {
+        let m = missing_verbatim("rename getUser (ticket AUTH-12345)", "<task>\nRename getUser.\n</task>");
+        assert_eq!(m, vec!["AUTH-12345"]);
+    }
+
+    #[test]
+    fn kept_ticket_id_and_plain_caps_are_not_missing() {
+        assert!(missing_verbatim("fix PRJ-7 in the API, see JIRA", "<task>\nFix PRJ-7.\n</task>").is_empty());
     }
 
     #[test]

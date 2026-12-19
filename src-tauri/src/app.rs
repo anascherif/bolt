@@ -105,6 +105,11 @@ pub fn show_error(app: &AppHandle, message: &str) {
 
 fn describe(e: &EnhanceError) -> String {
     match e {
+        EnhanceError::AllFailed(c) if c.attempts.is_empty() => {
+            "No backend is ready: the backends in config.toml need an API key that is not saved. \
+             Open the tray menu, choose Set API keys..., and add one. Your text was not changed."
+                .to_string()
+        }
         EnhanceError::AllFailed(c) => {
             let lines: Vec<String> = c.attempts.iter().map(|(n, r)| format!("{n}: {r}")).collect();
             format!("Every backend failed. Your text was not changed.\n{}", lines.join("\n"))
@@ -417,4 +422,24 @@ pub fn run_edit(path: PathBuf) -> i32 {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backends::ChainError;
+
+    #[test]
+    fn empty_chain_says_which_step_is_missing() {
+        let msg = describe(&EnhanceError::AllFailed(ChainError { attempts: vec![] }));
+        assert!(msg.contains("No backend is ready"), "{msg}");
+        assert!(msg.contains("Set API keys"), "{msg}");
+    }
+
+    #[test]
+    fn failed_attempts_are_listed() {
+        let attempts = vec![("groq".to_string(), "401 invalid key".to_string())];
+        let msg = describe(&EnhanceError::AllFailed(ChainError { attempts }));
+        assert!(msg.contains("groq: 401 invalid key"), "{msg}");
+    }
 }

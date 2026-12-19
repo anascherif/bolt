@@ -23,21 +23,32 @@ Build: debug, `src-tauri/target/debug/prompt-enhancer.exe`.
   - A request still running after Esc could show its result in the next popup. Each popup now has its own id.
   - Files, rich text and HTML on the clipboard were lost. Every memory-backed format is now saved and put back (text and HTML checked live).
 
-## Still to run by hand (plan Task 12, step 3)
+## Run by hand, installed build
 
-1. Claude Desktop: bakery prompt, answer 1 question, skip the rest, Keep; clipboard unchanged afterwards.
-2. claude.ai in Chrome: code-fix prompt gives no questions; Discard leaves the box unchanged.
-3. Hotkey pressed twice quickly: one popup, one request.
-4. Image on the clipboard survives an enhancement plus Keep.
-5. Target tab closed before Keep: popup says the text is on the clipboard.
-6. Invalid Groq key: result still arrives, footer says `opencode` (OpenCode free limit was reached on 2026-12-19, so this may show an error instead).
-7. `chrome.exe` in `disabled_apps`, restart: hotkey does nothing in Chrome.
-8. Arabic or French accented text survives Keep where the enhancer did not touch it.
-9. claude.ai and Claude Desktop message boxes: the hotkey goes straight to the result, with no "Send this text?" step. If the step appears there, UI Automation does not report that box as editable.
-10. Hotkey on a web page with no text box focused: "Send this text?" appears; Cancel sends nothing.
-11. Hotkey in Windows Terminal with Claude Code running: the popup says to use Ctrl+G, and the typed input is untouched.
-12. Esc while "loading", then the hotkey in another window: the second popup shows only its own result.
-13. Switch to another Chrome tab before Keep: the popup says the tab changed and the text is on the clipboard; the other tab is untouched.
-14. Files copied in Explorer, then an enhancement plus Keep: the files can still be pasted.
-15. Ctrl+G in Claude Code with `EDITOR` set: result popup, Keep, the prompt in Claude Code is the result.
-16. Keep after "Send this text?": the result is left on the clipboard.
+Build: release, installed with `Bolt_0.1.0_x64-setup.exe /S`, hotkey Ctrl+Shift+Space. Test windows were a small WinForms text box, new Chrome windows and a new Windows Terminal window, so no existing tab or draft was touched.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Claude Desktop: bakery prompt, questions, Keep | not run: the open conversation had an unsent draft, and Keep would have replaced it |
+| 2 | claude.ai: code-fix prompt gives no questions; Discard leaves the box unchanged | pass (the text is left selected) |
+| 3 | Hotkey twice quickly: one popup, one request | pass (request counter went down by one) |
+| 4 | Image on the clipboard survives an enhancement plus Keep | pass (same size and pixel colour) |
+| 5 | Target window closed before Keep: text on the clipboard | pass |
+| 6 | Invalid Groq key | not run: it needs the real key in Credential Manager replaced. Ran instead: only OpenRouter in `backend_order` with no OpenRouter key; the popup explains the missing key and the text is unchanged |
+| 7 | App in `disabled_apps`: hotkey does nothing | pass with the test window's exe; no popup, no copy, clipboard unchanged |
+| 8 | French accents, guillemets and Arabic survive Keep | pass |
+| 9 | claude.ai box goes straight to the result; Keep pastes with line breaks | pass. Claude Desktop not run (see 1) |
+| 10 | Page with no text box: "Send this text?"; Cancel sends nothing | pass (request counter unchanged) |
+| 11 | Windows Terminal: popup says Ctrl+G, typed input untouched | pass |
+| 12 | Esc while loading, hotkey in another window: only its own result | pass |
+| 13 | Chrome tab switched before Keep: "tab changed", text on the clipboard | pass |
+| 14 | Files copied in Explorer survive | pass (both files still on the clipboard) |
+| 15 | Ctrl+G in Claude Code with `EDITOR` set, Keep | pass: Claude Code shows "ctrl+g to edit in Bolt.exe" and the input became the result; nothing was sent |
+| 16 | Keep after "Send this text?" leaves the result on the clipboard | pass |
+
+### Found during this run
+
+- A ticket ID such as `AUTH-12345` was dropped by the model and not flagged. Fixed: ticket IDs now count as text that must survive (test `dropped_ticket_id_is_missing`).
+- With no usable backend the popup only said "Every backend failed". Fixed: it now says no backend is ready and where to add a key (test `empty_chain_says_which_step_is_missing`, checked live).
+- Not fixed, known limit: the first hotkey after Chrome starts asks "Send this text?" even in a text box. Chrome turns its accessibility on at the first UI Automation query but reports the window, not the text box, until focus moves. Reproduced with a throwaway Chrome profile; waiting or searching the tree did not help. The extra step is the safe direction.
+- Not fixed, minor: after Discard the original text stays selected, so the next key typed replaces it (Ctrl+Z brings it back).

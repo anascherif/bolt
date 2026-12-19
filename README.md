@@ -6,10 +6,10 @@ The rewrite only reorganises and clarifies what you wrote. It does not add techn
 
 ## How it works
 
-1. Press `Ctrl+Shift+Space` with the cursor in a text box. If the cursor is not in a text box (for example on a web page), the popup shows what was copied and asks before sending anything.
+1. Press `Ctrl+Shift+Space` with the cursor in a text box. If the cursor is not in a text box (for example on a web page), the popup shows what was copied and asks before sending anything. The first press after Chrome starts asks too, even in a text box: Chrome only reports the text box after focus has moved once.
 2. The app copies the text (your clipboard is restored afterwards), removes secrets such as API keys and passwords, and sends it to a free model.
 3. The popup shows either a few questions or the result:
-   - "What changed" lists every change. A change whose quote cannot be found in your text is marked "Not in your text". A file path, URL, secret or piece of code in backticks that you wrote but the result left out is marked "Left out".
+   - "What changed" lists every change. A change whose quote cannot be found in your text is marked "Not in your text". A file path, URL, ticket ID (such as `AUTH-123`), secret or piece of code in backticks that you wrote but the result left out is marked "Left out".
    - The result is editable.
    - Keep (`Ctrl+Enter`) replaces your text. Discard (`Esc`) leaves it as it was. If you switched window or tab in the meantime, Keep puts the result on the clipboard instead of pasting it. After "Send this text?", the result is pasted and also left on the clipboard.
 
