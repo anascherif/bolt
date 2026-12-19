@@ -7,8 +7,8 @@ use crate::render::{WORKING_RULES, render};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
-pub const PROMPT_VERSION: &str = "v1";
-pub static SYSTEM_PROMPT: &str = include_str!("../../prompts/enhancer.v1.md");
+pub const PROMPT_VERSION: &str = "v3";
+pub static SYSTEM_PROMPT: &str = include_str!("../../prompts/enhancer.v3.md");
 pub const MAX_INPUT_CHARS: usize = 12_000;
 
 #[derive(Debug, Clone)]
