@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    prompt_enhancer::run()
+    prompt_enhancer_lib::run()
 }
