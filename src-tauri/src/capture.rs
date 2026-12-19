@@ -1,0 +1,248 @@
+use std::path::PathBuf;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HWND};
+use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow};
+use windows::core::PWSTR;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Window { hwnd: isize, exe: String },
+    File(PathBuf),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    #[error("nothing was copied - click inside the text box first")]
+    NothingCopied,
+    #[error("the original window is gone - the text is on your clipboard")]
+    TargetGone,
+    #[error("{0}")]
+    Os(String),
+}
+
+const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
+const VK_A: u16 = 0x41;
+const VK_C: u16 = 0x43;
+const VK_V: u16 = 0x56;
+
+pub fn wait_for_modifiers_released(is_down: impl Fn(u16) -> bool, timeout: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        if MODIFIERS.iter().all(|vk| !is_down(vk.0)) {
+            return true;
+        }
+        if start.elapsed() >= timeout {
+            return false;
+        }
+        sleep(Duration::from_millis(10));
+    }
+}
+
+fn key_is_down(vk: u16) -> bool {
+    // High bit set means the key is down right now.
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+fn hwnd(h: isize) -> HWND {
+    HWND(h as *mut core::ffi::c_void)
+}
+
+pub fn window_alive(h: isize) -> bool {
+    unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+
+fn exe_name(h: HWND) -> String {
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(process);
+        if !ok {
+            return String::new();
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        full.rsplit('\\').next().unwrap_or("").to_lowercase()
+    }
+}
+
+pub fn foreground_target() -> Result<Target, CaptureError> {
+    let h = unsafe { GetForegroundWindow() };
+    if h.0.is_null() {
+        return Err(CaptureError::Os("no foreground window".into()));
+    }
+    Ok(Target::Window { hwnd: h.0 as isize, exe: exe_name(h) })
+}
+
+fn key(vk: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn send_ctrl(vk: u16) -> Result<(), CaptureError> {
+    let inputs = [key(VK_CONTROL.0, false), key(vk, false), key(vk, true), key(VK_CONTROL.0, true)];
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        return Err(CaptureError::Os("SendInput was blocked".into()));
+    }
+    Ok(())
+}
+
+enum Saved {
+    Text(String),
+    Image(arboard::ImageData<'static>),
+    Empty,
+}
+
+pub struct ClipboardGuard(Saved);
+
+impl ClipboardGuard {
+    pub fn save() -> Self {
+        let Ok(mut cb) = arboard::Clipboard::new() else { return Self(Saved::Empty) };
+        if let Ok(t) = cb.get_text() {
+            return Self(Saved::Text(t));
+        }
+        if let Ok(img) = cb.get_image() {
+            return Self(Saved::Image(img.to_owned_img()));
+        }
+        Self(Saved::Empty)
+    }
+
+    pub fn restore(self) {
+        let Ok(mut cb) = arboard::Clipboard::new() else { return };
+        let _ = match self.0 {
+            Saved::Text(t) => cb.set_text(t),
+            Saved::Image(i) => cb.set_image(i),
+            Saved::Empty => cb.clear(),
+        };
+    }
+}
+
+fn set_clipboard_text(text: &str) -> Result<(), CaptureError> {
+    arboard::Clipboard::new()
+        .and_then(|mut cb| cb.set_text(text.to_string()))
+        .map_err(|e| CaptureError::Os(e.to_string()))
+}
+
+pub fn capture(target: &Target) -> Result<String, CaptureError> {
+    match target {
+        Target::File(path) => std::fs::read_to_string(path).map_err(|e| CaptureError::Os(e.to_string())),
+        Target::Window { .. } => {
+            wait_for_modifiers_released(key_is_down, Duration::from_secs(1));
+            let guard = ClipboardGuard::save();
+            let before = unsafe { GetClipboardSequenceNumber() };
+            send_ctrl(VK_A)?;
+            send_ctrl(VK_C)?;
+            let start = Instant::now();
+            while unsafe { GetClipboardSequenceNumber() } == before {
+                if start.elapsed() > Duration::from_millis(300) {
+                    guard.restore();
+                    return Err(CaptureError::NothingCopied);
+                }
+                sleep(Duration::from_millis(10));
+            }
+            sleep(Duration::from_millis(20));
+            let text = arboard::Clipboard::new().and_then(|mut cb| cb.get_text());
+            guard.restore();
+            text.map_err(|_| CaptureError::NothingCopied)
+        }
+    }
+}
+
+pub fn paste_back(target: &Target, text: &str) -> Result<(), CaptureError> {
+    match target {
+        Target::File(path) => std::fs::write(path, text).map_err(|e| CaptureError::Os(e.to_string())),
+        Target::Window { hwnd: h, .. } => {
+            if !window_alive(*h) {
+                set_clipboard_text(text)?;
+                return Err(CaptureError::TargetGone);
+            }
+            unsafe {
+                let _ = SetForegroundWindow(hwnd(*h));
+            }
+            sleep(Duration::from_millis(80));
+            wait_for_modifiers_released(key_is_down, Duration::from_secs(1));
+            let guard = ClipboardGuard::save();
+            set_clipboard_text(text)?;
+            send_ctrl(VK_A)?;
+            send_ctrl(VK_V)?;
+            sleep(Duration::from_millis(150));
+            guard.restore();
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn modifiers_released_immediately() {
+        assert!(wait_for_modifiers_released(|_| false, Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn modifiers_held_times_out() {
+        assert!(!wait_for_modifiers_released(|_| true, Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn modifiers_released_after_a_while() {
+        let start = Instant::now();
+        assert!(wait_for_modifiers_released(
+            |_| start.elapsed() < Duration::from_millis(30),
+            Duration::from_millis(500)
+        ));
+    }
+
+    #[test]
+    fn bogus_handle_is_not_alive() {
+        assert!(!window_alive(0x7fff_fff0));
+    }
+
+    #[test]
+    fn file_target_round_trip() {
+        let dir = std::env::temp_dir().join(format!("pe-capture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prompt.txt");
+        std::fs::write(&path, "a\r\nb").unwrap();
+        let t = Target::File(path.clone());
+        assert_eq!(capture(&t).unwrap(), "a\r\nb");
+        paste_back(&t, "c").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "c");
+    }
+
+    #[test]
+    #[ignore]
+    fn clipboard_guard_restores_text() {
+        let mut cb = arboard::Clipboard::new().unwrap();
+        cb.set_text("before").unwrap();
+        let guard = ClipboardGuard::save();
+        cb.set_text("during").unwrap();
+        guard.restore();
+        assert_eq!(arboard::Clipboard::new().unwrap().get_text().unwrap(), "before");
+    }
+}
