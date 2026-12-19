@@ -9,9 +9,11 @@ The rewrite only reorganises and clarifies what you wrote. It does not add techn
 1. Press `Ctrl+Shift+Space` with the cursor in a text box. If the cursor is not in a text box (for example on a web page), the popup shows what was copied and asks before sending anything.
 2. The app copies the text (your clipboard is restored afterwards), removes secrets such as API keys and passwords, and sends it to a free model.
 3. The popup shows either a few questions or the result:
-   - "What changed" lists every change. A change whose quote cannot be found in your text is marked "Not in your text".
+   - "What changed" lists every change. A change whose quote cannot be found in your text is marked "Not in your text". A file path, URL, secret or piece of code in backticks that you wrote but the result left out is marked "Left out".
    - The result is editable.
-   - Keep (`Ctrl+Enter`) replaces your text. Discard (`Esc`) leaves it as it was.
+   - Keep (`Ctrl+Enter`) replaces your text. Discard (`Esc`) leaves it as it was. If you switched window or tab in the meantime, Keep puts the result on the clipboard instead of pasting it. After "Send this text?", the result is pasted and also left on the clipboard.
+
+The hotkey does nothing harmful in a terminal (Windows Terminal, cmd, PowerShell and others): it shows a message instead, because the Ctrl+C it would send stops the running program. It cannot recognise the VS Code integrated terminal, so do not press it there.
 
 Backends are tried in this order, moving to the next when one fails or hits its rate limit:
 
@@ -47,7 +49,7 @@ Ctrl+A does not select the input in a terminal, so Claude Code uses its external
 
 ## Configuration
 
-`%APPDATA%\prompt-enhancer\config.toml`, opened from the tray menu. Restart the app after changing it.
+`%APPDATA%\prompt-enhancer\config.toml`, opened from the tray menu. Restart the app after changing it. Setting `PE_CONFIG_DIR` makes the app use another folder for its config and cache; the tests use this.
 
 | Key | Default | Meaning |
 |---|---|---|

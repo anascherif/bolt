@@ -3,19 +3,21 @@ use crate::backends::opencode::OpenCodeBackend;
 use crate::backends::{Backend, Chain};
 use crate::cache::{DEFAULT_CAPACITY, ResultCache};
 use crate::capture::{
-    CaptureError, Focus, Target, capture, focused_element, foreground_target, is_claude_code_prompt_file, paste_back,
+    CaptureError, Focus, Target, capture, focused_element, foreground_target, is_claude_code_prompt_file,
+    leave_result_on_clipboard, paste_back,
 };
 use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use crate::gate::{GateToken, TriggerGate};
 use crate::secrets;
+use crate::session::SessionSlot;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -24,12 +26,13 @@ static GATE: LazyLock<TriggerGate> = LazyLock::new(TriggerGate::default);
 pub struct Session {
     pub target: Target,
     pub original: Option<String>,
+    pub focus: Focus,
     _token: GateToken<'static>,
 }
 
 pub struct AppState {
     pub enhancer: RwLock<Arc<Enhancer>>,
-    pub session: Mutex<Option<Session>>,
+    pub session: Mutex<SessionSlot<Session>>,
     pub config: Config,
     pub exit_on_close: bool,
     pub last_state: Mutex<Option<serde_json::Value>>,
@@ -68,6 +71,13 @@ pub fn build_enhancer(config: &Config) -> Enhancer {
 fn emit_state(app: &AppHandle, payload: serde_json::Value) {
     *app.state::<AppState>().last_state.lock().expect("state lock") = Some(payload.clone());
     let _ = app.emit_to("popup", "popup-state", payload);
+}
+
+// A request can outlive its popup (Esc during loading); its result must not reach the next session.
+fn emit_for(app: &AppHandle, session_id: u64, payload: serde_json::Value) {
+    if app.state::<AppState>().session.lock().expect("session lock").is_current(session_id) {
+        emit_state(app, payload);
+    }
 }
 
 fn show_popup_near_cursor(app: &AppHandle) {
@@ -114,16 +124,16 @@ fn update_tray(app: &AppHandle, outcome: &EnhanceOutcome) {
     }
 }
 
-pub async fn run_enhance(app: AppHandle, original: String, answers: Vec<Answer>) {
+pub async fn run_enhance(app: AppHandle, session_id: u64, original: String, answers: Vec<Answer>) {
     let state = app.state::<AppState>();
     let enhancer = state.enhancer.read().expect("enhancer lock").clone();
-    emit_state(&app, json!({"kind": "loading"}));
+    emit_for(&app, session_id, json!({"kind": "loading"}));
     match enhancer.enhance(&EnhanceInput { original, answers }).await {
         Ok(outcome) => {
             update_tray(&app, &outcome);
-            emit_state(&app, serde_json::to_value(&outcome).unwrap_or_default());
+            emit_for(&app, session_id, serde_json::to_value(&outcome).unwrap_or_default());
         }
-        Err(e) => emit_state(&app, json!({"kind": "error", "message": describe(&e)})),
+        Err(e) => emit_for(&app, session_id, json!({"kind": "error", "message": describe(&e)})),
     }
 }
 
@@ -143,18 +153,19 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
         let state = app.state::<AppState>();
         match captured {
             Ok((text, focus)) => {
-                *state.session.lock().expect("session lock") =
-                    Some(Session { target, original: Some(text.clone()), _token: token });
+                let session = Session { target, original: Some(text.clone()), focus, _token: token };
+                let id = state.session.lock().expect("session lock").start(session);
                 show_popup_near_cursor(&app);
                 if focus == Focus::Editable {
-                    run_enhance(app.clone(), text, vec![]).await;
+                    run_enhance(app.clone(), id, text, vec![]).await;
                 } else {
                     let preview: String = text.chars().take(600).collect();
-                    emit_state(&app, json!({"kind": "confirm", "preview": preview, "chars": text.chars().count()}));
+                    emit_for(&app, id, json!({"kind": "confirm", "preview": preview, "chars": text.chars().count()}));
                 }
             }
             Err(e) => {
-                *state.session.lock().expect("session lock") = Some(Session { target, original: None, _token: token });
+                let session = Session { target, original: None, focus: Focus::Unknown, _token: token };
+                state.session.lock().expect("session lock").start(session);
                 show_error(&app, &e.to_string());
             }
         }
@@ -185,37 +196,43 @@ fn close_popup(app: &AppHandle) {
         let _ = win.hide();
     }
     let state = app.state::<AppState>();
-    state.session.lock().expect("session lock").take();
+    state.session.lock().expect("session lock").end();
     state.last_state.lock().expect("state lock").take();
     if state.exit_on_close {
         app.exit(0);
     }
 }
 
+fn current_original(state: &AppState) -> Option<(u64, String)> {
+    let slot = state.session.lock().expect("session lock");
+    slot.current().and_then(|(id, s)| Some((id, s.original.clone()?)))
+}
+
 #[tauri::command]
 async fn submit_answers(app: AppHandle, state: State<'_, AppState>, answers: Vec<Answer>) -> Result<(), String> {
-    let original = state.session.lock().expect("session lock").as_ref().and_then(|s| s.original.clone());
-    let Some(original) = original else { return Err("no prompt to enhance".into()) };
-    run_enhance(app, original, answers).await;
+    let Some((id, original)) = current_original(&state) else { return Err("no prompt to enhance".into()) };
+    run_enhance(app, id, original, answers).await;
     Ok(())
 }
 
 #[tauri::command]
 async fn keep(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
-    let target = state.session.lock().expect("session lock").as_ref().map(|s| s.target.clone());
-    let Some(target) = target else { return Err("nothing to replace".into()) };
+    let begun = state.session.lock().expect("session lock").begin_keep().map(|s| (s.target.clone(), s.focus));
+    let Some((target, focus)) = begun else { return Err("nothing to replace".into()) };
     if let Some(win) = app.get_webview_window("popup") {
         let _ = win.hide();
     }
-    let result = tauri::async_runtime::spawn_blocking(move || paste_back(&target, &text))
+    let leave = leave_result_on_clipboard(focus);
+    let result = tauri::async_runtime::spawn_blocking(move || paste_back(&target, &text, leave))
         .await
-        .map_err(|e| e.to_string())?;
+        .unwrap_or_else(|e| Err(CaptureError::Os(e.to_string())));
     match result {
         Ok(()) => {
             close_popup(&app);
             Ok(())
         }
         Err(e) => {
+            state.session.lock().expect("session lock").keep_failed();
             show_error(&app, &e.to_string());
             Err(e.to_string())
         }
@@ -224,9 +241,8 @@ async fn keep(app: AppHandle, state: State<'_, AppState>, text: String) -> Resul
 
 #[tauri::command]
 async fn confirm_send(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let original = state.session.lock().expect("session lock").as_ref().and_then(|s| s.original.clone());
-    let Some(original) = original else { return Err("no text to send".into()) };
-    run_enhance(app, original, vec![]).await;
+    let Some((id, original)) = current_original(&state) else { return Err("no text to send".into()) };
+    run_enhance(app, id, original, vec![]).await;
     Ok(())
 }
 
@@ -310,6 +326,16 @@ fn already_running() -> bool {
 pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .manage(state)
+        .on_window_event(|window, event| {
+            // Alt+F4 still closes an undecorated window; destroying the popup would leave the
+            // session (and the hotkey gate) held, and nothing could be shown again.
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "popup"
+            {
+                api.prevent_close();
+                close_popup(window.app_handle());
+            }
+        })
         .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state, confirm_send])
 }
 
@@ -321,7 +347,7 @@ pub fn run_tray() {
     secrets::import_groq_from_env();
     let state = AppState {
         enhancer: RwLock::new(Arc::new(build_enhancer(&config))),
-        session: Mutex::new(None),
+        session: Mutex::new(SessionSlot::default()),
         config: config.clone(),
         exit_on_close: false,
         last_state: Mutex::new(None),
@@ -371,7 +397,7 @@ pub fn run_edit(path: PathBuf) -> i32 {
     secrets::import_groq_from_env();
     let state = AppState {
         enhancer: RwLock::new(Arc::new(build_enhancer(&config))),
-        session: Mutex::new(None),
+        session: Mutex::new(SessionSlot::default()),
         config,
         exit_on_close: true,
         last_state: Mutex::new(None),

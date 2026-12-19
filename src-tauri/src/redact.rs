@@ -10,15 +10,25 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\bgithub_pat_[A-Za-z0-9_]{20,}",
         r"\bAKIA[0-9A-Z]{16}\b",
         r"\beyJ[\w-]+\.[\w-]+\.[\w-]+",
+        r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}",
+        r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
+        r"\bAIza[0-9A-Za-z_-]{35}",
     ]
     .iter()
     .map(|p| Regex::new(p).expect("valid secret pattern"))
     .collect()
 });
 
-static PAIR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key)\s*[:=]\s*(\S+)")
-        .expect("valid pair pattern")
+// Each pattern's group 1 is the secret; the rest (the name, the URL around it) stays readable.
+// `\b` cannot start these: `_` is a word character, so `DB_PASSWORD` would never match.
+static GROUPED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r#"(?i)(?:^|[^A-Za-z0-9])(?:\w*_)?(?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key)["']?\s*[:=]\s*["']?([^\s"',]+)"#,
+        r"://[^:/@\s]+:([^@\s]+)@",
+    ]
+    .iter()
+    .map(|p| Regex::new(p).expect("valid grouped pattern"))
+    .collect()
 });
 
 #[derive(Debug, Clone, Default)]
@@ -43,9 +53,11 @@ impl Redacted {
                 spans.push((m.start(), m.end(), priority));
             }
         }
-        for c in PAIR.captures_iter(input) {
-            let v = c.get(2).expect("group 2 always present");
-            spans.push((v.start(), v.end(), PATTERNS.len()));
+        for re in GROUPED.iter() {
+            for c in re.captures_iter(input) {
+                let v = c.get(1).expect("group 1 always present");
+                spans.push((v.start(), v.end(), PATTERNS.len()));
+            }
         }
         spans.sort_by_key(|&(start, _, priority)| (start, priority));
 
@@ -135,6 +147,44 @@ mod tests {
         let r = redact("fix src/auth/login.rs where < should be <=");
         assert_eq!(r.text, "fix src/auth/login.rs where < should be <=");
         assert_eq!(r.count(), 0);
+    }
+
+    fn leaks(src: &str, secret: &str) -> bool {
+        redact(src).text.contains(secret)
+    }
+
+    #[test]
+    fn redacts_prefixed_env_names() {
+        assert!(!leaks("DB_PASSWORD=hunter2xyz", "hunter2xyz"));
+        assert!(!leaks("access_token: abcdef123456", "abcdef123456"));
+        assert!(!leaks("client_secret=s3cr3tvalue", "s3cr3tvalue"));
+        assert!(!leaks("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENG", "wJalrXUtnFEMIK7MDENG"));
+    }
+
+    #[test]
+    fn redacts_quoted_json_pair() {
+        let r = redact(r#"{"password": "hunter2"}"#);
+        assert_eq!(r.text, r#"{"password": "[[SECRET_1]]"}"#);
+    }
+
+    #[test]
+    fn redacts_stripe_slack_google_keys() {
+        assert!(!leaks("key sk_live_4eC39HqLyjWDarjtT1zdp7dc", "4eC39HqLyjWDarjtT1zdp7dc"));
+        assert!(!leaks("rk_live_51Habcdefghijklmnop", "51Habcdefghijklmnop"));
+        assert!(!leaks("xoxb-1234567890-abcdefghij", "1234567890-abcdefghij"));
+        assert!(!leaks("AIzaSyA1234567890abcdefghijklmnopqrstuv", "SyA1234567890abcdefghijklmnopqrstuv"));
+    }
+
+    #[test]
+    fn redacts_password_in_url_only() {
+        let r = redact("connect to postgres://admin:Pa55word@db.local:5432/app");
+        assert_eq!(r.text, "connect to postgres://admin:[[SECRET_1]]@db.local:5432/app");
+    }
+
+    #[test]
+    fn plain_words_are_not_secrets() {
+        let src = "set max_tokens: 1024 and keep the token count low";
+        assert_eq!(redact(src).text, src);
     }
 
     #[test]

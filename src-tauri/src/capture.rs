@@ -1,19 +1,25 @@
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HWND};
-use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+    SetClipboardData,
+};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+};
 use windows::core::PWSTR;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
-    Window { hwnd: isize, exe: String },
+    Window { hwnd: isize, exe: String, title: String },
     File(PathBuf),
 }
 
@@ -23,6 +29,10 @@ pub enum CaptureError {
     NothingCopied,
     #[error("the original window is gone - the text is on your clipboard")]
     TargetGone,
+    #[error("the window or tab changed before Keep - the text is on your clipboard, paste it yourself")]
+    TargetChanged,
+    #[error("This is a terminal: the hotkey would send Ctrl+C to the program running there. In Claude Code, press Ctrl+G instead (see docs/claude-code-setup.md).")]
+    Terminal,
     #[error("{0}")]
     Os(String),
 }
@@ -44,6 +54,60 @@ fn split_reply(contents: &str) -> (&str, &str) {
             contents.split_at(after)
         }
         None => ("", contents),
+    }
+}
+
+// In a terminal with nothing selected, the Ctrl+C the hotkey sends is ^C to the running program.
+const TERMINAL_HOSTS: [&str; 10] = [
+    "windowsterminal.exe",
+    "openconsole.exe",
+    "conhost.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "wezterm-gui.exe",
+    "alacritty.exe",
+    "mintty.exe",
+    "wt.exe",
+];
+
+pub fn is_terminal_host(exe: &str) -> bool {
+    TERMINAL_HOSTS.iter().any(|t| t.eq_ignore_ascii_case(exe))
+}
+
+// A browser keeps one window for all its tabs; the title is what changes when the tab does.
+pub fn target_unchanged(title_then: &str, alive: bool, title_now: &str) -> bool {
+    alive && title_then == title_now
+}
+
+// These formats hold GDI or private handles, not global memory, so their bytes cannot be copied.
+// Windows synthesises CF_BITMAP and the metafile formats from CF_DIB and CF_ENHMETAFILE's siblings.
+pub fn should_save_format(format: u32) -> bool {
+    !matches!(format, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x200..=0x3FF)
+}
+
+// Outside a text box Ctrl+V may land nowhere, so the result must not be taken off the clipboard.
+pub fn leave_result_on_clipboard(focus: Focus) -> bool {
+    focus != Focus::Editable
+}
+
+pub struct OnDrop<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> OnDrop<F> {
+    pub fn new(f: F) -> Self {
+        Self(Some(f))
+    }
+
+    pub fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
     }
 }
 
@@ -136,12 +200,18 @@ fn exe_name(h: HWND) -> String {
     }
 }
 
+fn window_title(h: HWND) -> String {
+    let mut buf = [0u16; 512];
+    let len = unsafe { GetWindowTextW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..len.max(0) as usize])
+}
+
 pub fn foreground_target() -> Result<Target, CaptureError> {
     let h = unsafe { GetForegroundWindow() };
     if h.0.is_null() {
         return Err(CaptureError::Os("no foreground window".into()));
     }
-    Ok(Target::Window { hwnd: h.0 as isize, exe: exe_name(h) })
+    Ok(Target::Window { hwnd: h.0 as isize, exe: exe_name(h), title: window_title(h) })
 }
 
 fn key(vk: u16, up: bool) -> INPUT {
@@ -168,34 +238,82 @@ fn send_ctrl(vk: u16) -> Result<(), CaptureError> {
     Ok(())
 }
 
-enum Saved {
-    Text(String),
-    Image(arboard::ImageData<'static>),
-    Empty,
+pub struct Snapshot(Vec<(u32, Vec<u8>)>);
+
+fn open_clipboard() -> bool {
+    // Clipboard managers hold the clipboard open for a few milliseconds after every change.
+    for _ in 0..20 {
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return true;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    false
 }
 
-pub struct ClipboardGuard(Saved);
-
-impl ClipboardGuard {
-    pub fn save() -> Self {
-        let Ok(mut cb) = arboard::Clipboard::new() else { return Self(Saved::Empty) };
-        if let Ok(t) = cb.get_text() {
-            return Self(Saved::Text(t));
-        }
-        if let Ok(img) = cb.get_image() {
-            return Self(Saved::Image(img.to_owned_img()));
-        }
-        Self(Saved::Empty)
+/// Every format whose data lives in global memory: text, rich text, HTML, images (DIB) and copied files.
+/// None means the clipboard could not be opened, so nothing should be restored over it later.
+pub fn snapshot() -> Option<Snapshot> {
+    if !open_clipboard() {
+        return None;
     }
-
-    pub fn restore(self) {
-        let Ok(mut cb) = arboard::Clipboard::new() else { return };
-        let _ = match self.0 {
-            Saved::Text(t) => cb.set_text(t),
-            Saved::Image(i) => cb.set_image(i),
-            Saved::Empty => cb.clear(),
-        };
+    let mut items = Vec::new();
+    let mut format = 0u32;
+    unsafe {
+        loop {
+            format = EnumClipboardFormats(format);
+            if format == 0 {
+                break;
+            }
+            if !should_save_format(format) {
+                continue;
+            }
+            let Ok(handle) = GetClipboardData(format) else { continue };
+            let mem = HGLOBAL(handle.0);
+            let size = GlobalSize(mem);
+            let ptr = GlobalLock(mem);
+            if size == 0 || ptr.is_null() {
+                continue;
+            }
+            items.push((format, std::slice::from_raw_parts(ptr as *const u8, size).to_vec()));
+            let _ = GlobalUnlock(mem);
+        }
+        let _ = CloseClipboard();
     }
+    Some(Snapshot(items))
+}
+
+pub fn restore(snapshot: Snapshot) {
+    if !open_clipboard() {
+        return;
+    }
+    unsafe {
+        let _ = EmptyClipboard();
+        for (format, bytes) in snapshot.0 {
+            let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+            let ptr = GlobalLock(mem);
+            if ptr.is_null() {
+                let _ = GlobalFree(Some(mem));
+                continue;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+            let _ = GlobalUnlock(mem);
+            // On success the clipboard owns the memory; on failure it is still ours to free.
+            if SetClipboardData(format, Some(HANDLE(mem.0))).is_err() {
+                let _ = GlobalFree(Some(mem));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+fn restore_on_drop() -> OnDrop<impl FnOnce()> {
+    let saved = snapshot();
+    OnDrop::new(move || {
+        if let Some(s) = saved {
+            restore(s);
+        }
+    })
 }
 
 fn set_clipboard_text(text: &str) -> Result<(), CaptureError> {
@@ -210,51 +328,62 @@ pub fn capture(target: &Target) -> Result<String, CaptureError> {
             let contents = std::fs::read_to_string(path).map_err(|e| CaptureError::Os(e.to_string()))?;
             Ok(split_reply(&contents).1.to_string())
         }
-        Target::Window { .. } => {
+        Target::Window { exe, .. } => {
+            if is_terminal_host(exe) {
+                return Err(CaptureError::Terminal);
+            }
             wait_for_modifiers_released(key_is_down, Duration::from_secs(1));
-            let guard = ClipboardGuard::save();
+            let _restore = restore_on_drop();
             let before = unsafe { GetClipboardSequenceNumber() };
             send_ctrl(VK_A)?;
             send_ctrl(VK_C)?;
             let start = Instant::now();
             while unsafe { GetClipboardSequenceNumber() } == before {
                 if start.elapsed() > Duration::from_millis(300) {
-                    guard.restore();
                     return Err(CaptureError::NothingCopied);
                 }
                 sleep(Duration::from_millis(10));
             }
             sleep(Duration::from_millis(20));
-            let text = arboard::Clipboard::new().and_then(|mut cb| cb.get_text());
-            guard.restore();
-            text.map_err(|_| CaptureError::NothingCopied)
+            arboard::Clipboard::new().and_then(|mut cb| cb.get_text()).map_err(|_| CaptureError::NothingCopied)
         }
     }
 }
 
-pub fn paste_back(target: &Target, text: &str) -> Result<(), CaptureError> {
+pub fn paste_back(target: &Target, text: &str, leave_on_clipboard: bool) -> Result<(), CaptureError> {
     match target {
         Target::File(path) => {
             let contents = std::fs::read_to_string(path).unwrap_or_default();
             let head = split_reply(&contents).0;
             std::fs::write(path, format!("{head}{text}")).map_err(|e| CaptureError::Os(e.to_string()))
         }
-        Target::Window { hwnd: h, .. } => {
+        Target::Window { hwnd: h, title, .. } => {
             if !window_alive(*h) {
                 set_clipboard_text(text)?;
                 return Err(CaptureError::TargetGone);
+            }
+            if !target_unchanged(title, true, &window_title(hwnd(*h))) {
+                set_clipboard_text(text)?;
+                return Err(CaptureError::TargetChanged);
             }
             unsafe {
                 let _ = SetForegroundWindow(hwnd(*h));
             }
             sleep(Duration::from_millis(80));
+            if unsafe { GetForegroundWindow() }.0 as isize != *h {
+                set_clipboard_text(text)?;
+                return Err(CaptureError::TargetChanged);
+            }
             wait_for_modifiers_released(key_is_down, Duration::from_secs(1));
-            let guard = ClipboardGuard::save();
+            let restore = restore_on_drop();
             set_clipboard_text(text)?;
             send_ctrl(VK_A)?;
             send_ctrl(VK_V)?;
-            sleep(Duration::from_millis(150));
-            guard.restore();
+            // Busy Electron and browser renderers read the clipboard late; restoring sooner pastes the old content.
+            sleep(Duration::from_millis(500));
+            if leave_on_clipboard {
+                restore.disarm();
+            }
             Ok(())
         }
     }
@@ -297,7 +426,7 @@ mod tests {
         std::fs::write(&path, "a\r\nb").unwrap();
         let t = Target::File(path.clone());
         assert_eq!(capture(&t).unwrap(), "a\r\nb");
-        paste_back(&t, "c").unwrap();
+        paste_back(&t, "c", false).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "c");
     }
 
@@ -320,8 +449,77 @@ mod tests {
         std::fs::write(&path, format!("{head}fix the bug")).unwrap();
         let t = Target::File(path.clone());
         assert_eq!(capture(&t).unwrap(), "fix the bug");
-        paste_back(&t, "<task>Fix the bug.</task>").unwrap();
+        paste_back(&t, "<task>Fix the bug.</task>", false).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{head}<task>Fix the bug.</task>"));
+    }
+
+    #[test]
+    fn same_window_same_title_is_unchanged() {
+        assert!(target_unchanged("New chat - Claude", true, "New chat - Claude"));
+    }
+
+    #[test]
+    fn switched_tab_is_a_changed_target() {
+        assert!(!target_unchanged("New chat - Claude", true, "Inbox - Gmail"));
+    }
+
+    #[test]
+    fn closed_window_is_a_changed_target() {
+        assert!(!target_unchanged("New chat - Claude", false, ""));
+    }
+
+    #[test]
+    fn text_image_files_and_rich_text_are_saved() {
+        for f in [1, 7, 8, 13, 15, 16, 17, 0xC0FF] {
+            assert!(should_save_format(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn handle_formats_that_are_not_memory_are_skipped() {
+        for f in [2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E, 0x200, 0x2FF, 0x300, 0x3FF] {
+            assert!(!should_save_format(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn result_stays_on_clipboard_unless_focus_was_a_text_box() {
+        assert!(!leave_result_on_clipboard(Focus::Editable));
+        assert!(leave_result_on_clipboard(Focus::NotEditable));
+        assert!(leave_result_on_clipboard(Focus::Unknown));
+    }
+
+    #[test]
+    fn on_drop_runs_when_a_step_fails_early() {
+        let ran = std::cell::Cell::new(false);
+        let step = || -> Result<(), ()> {
+            let _guard = OnDrop::new(|| ran.set(true));
+            Err(())?;
+            Ok(())
+        };
+        let _ = step();
+        assert!(ran.get());
+    }
+
+    #[test]
+    fn disarmed_on_drop_does_not_run() {
+        let ran = std::cell::Cell::new(false);
+        OnDrop::new(|| ran.set(true)).disarm();
+        assert!(!ran.get());
+    }
+
+    #[test]
+    fn terminals_are_recognised() {
+        for exe in ["windowsterminal.exe", "WindowsTerminal.exe", "openconsole.exe", "conhost.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wezterm-gui.exe", "alacritty.exe", "mintty.exe"] {
+            assert!(is_terminal_host(exe), "{exe}");
+        }
+    }
+
+    #[test]
+    fn browsers_and_claude_desktop_are_not_terminals() {
+        for exe in ["chrome.exe", "msedge.exe", "firefox.exe", "claude.exe", "code.exe", ""] {
+            assert!(!is_terminal_host(exe), "{exe}");
+        }
     }
 
     #[test]
@@ -357,12 +555,20 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn clipboard_guard_restores_text() {
+    fn clipboard_snapshot_round_trips_text_and_html() {
+        let user = snapshot().expect("clipboard opens");
         let mut cb = arboard::Clipboard::new().unwrap();
-        cb.set_text("before").unwrap();
-        let guard = ClipboardGuard::save();
+        cb.set_html("<b>before</b>", Some("before")).unwrap();
+        let saved = snapshot().unwrap();
         cb.set_text("during").unwrap();
-        guard.restore();
-        assert_eq!(arboard::Clipboard::new().unwrap().get_text().unwrap(), "before");
+        restore(Snapshot(saved.0.clone()));
+        let again = snapshot().unwrap();
+        let text = arboard::Clipboard::new().unwrap().get_text().unwrap();
+        restore(user);
+        assert_eq!(text, "before");
+        for item in &saved.0 {
+            assert!(again.0.contains(item), "format {} not restored", item.0);
+        }
+        assert!(saved.0.len() >= 2, "expected text and HTML formats, got {}", saved.0.len());
     }
 }

@@ -7,6 +7,7 @@ const KIND_LABEL = {
   from_answer: "From your answer",
   typo: "Spelling and grammar",
   removed: "Removed",
+  dropped: "Left out",
   scaffolding: "Added by the app",
   other: "Other",
 };
@@ -59,7 +60,10 @@ function renderResult(r) {
     if (c.source_quote) li.append(el("span", "quote", `"${c.source_quote}"`));
     if (flagged.has(i)) {
       li.classList.add("flagged");
-      li.append(el("span", "flag", "Not in your text - check this before keeping"));
+      const why = flagged.get(i) === "dropped"
+        ? "You wrote this, but the result left it out - add it back before keeping"
+        : "Not in your text - check this before keeping";
+      li.append(el("span", "flag", why));
     }
     list.append(li);
   });

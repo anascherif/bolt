@@ -9,6 +9,7 @@ pub mod gate;
 pub mod redact;
 pub mod render;
 pub mod secrets;
+pub mod session;
 
 pub fn run() {
     app::run_tray();
