@@ -1,7 +1,9 @@
 pub mod cache;
+pub mod config;
 pub mod contract;
 pub mod redact;
 pub mod render;
+pub mod secrets;
 
 pub fn run() {
     tauri::Builder::default()
