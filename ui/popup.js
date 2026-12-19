@@ -71,12 +71,13 @@ function renderResult(r) {
   out.value = r.text;
   const parts = [r.from_cache ? "from cache" : r.backend];
   if (r.model) parts.push(r.model);
-  if (r.quota?.remaining != null && r.quota?.limit != null) parts.push(`${r.quota.remaining}/${r.quota.limit} left today`);
+  if (r.quota?.remaining != null && r.quota?.limit != null) parts.push(`${r.quota.remaining}/${r.quota.limit} requests left`);
   $("meta").textContent = parts.join(", ");
   show("result", n ? "Improved, with changes to check" : "Improved prompt");
   out.focus();
   out.setSelectionRange(0, 0);
   out.scrollTop = 0;
+  $("changes-box").scrollTop = 0;
 }
 
 function render(state) {

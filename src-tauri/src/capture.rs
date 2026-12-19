@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HWND};
@@ -25,6 +25,26 @@ pub enum CaptureError {
     TargetGone,
     #[error("{0}")]
     Os(String),
+}
+
+pub fn is_claude_code_prompt_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("claude-prompt-"))
+}
+
+// Claude Code's "show last response in external editor" puts its last answer above this line.
+const REPLY_MARKER: &str = "# %%% Write your reply below this line %%%";
+
+fn split_reply(contents: &str) -> (&str, &str) {
+    match contents.find(REPLY_MARKER) {
+        Some(i) => {
+            let after = i + REPLY_MARKER.len();
+            let after = after + contents[after..].find('\n').map_or(contents.len() - after, |n| n + 1);
+            contents.split_at(after)
+        }
+        None => ("", contents),
+    }
 }
 
 const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
@@ -147,7 +167,10 @@ fn set_clipboard_text(text: &str) -> Result<(), CaptureError> {
 
 pub fn capture(target: &Target) -> Result<String, CaptureError> {
     match target {
-        Target::File(path) => std::fs::read_to_string(path).map_err(|e| CaptureError::Os(e.to_string())),
+        Target::File(path) => {
+            let contents = std::fs::read_to_string(path).map_err(|e| CaptureError::Os(e.to_string()))?;
+            Ok(split_reply(&contents).1.to_string())
+        }
         Target::Window { .. } => {
             wait_for_modifiers_released(key_is_down, Duration::from_secs(1));
             let guard = ClipboardGuard::save();
@@ -172,7 +195,11 @@ pub fn capture(target: &Target) -> Result<String, CaptureError> {
 
 pub fn paste_back(target: &Target, text: &str) -> Result<(), CaptureError> {
     match target {
-        Target::File(path) => std::fs::write(path, text).map_err(|e| CaptureError::Os(e.to_string())),
+        Target::File(path) => {
+            let contents = std::fs::read_to_string(path).unwrap_or_default();
+            let head = split_reply(&contents).0;
+            std::fs::write(path, format!("{head}{text}")).map_err(|e| CaptureError::Os(e.to_string()))
+        }
         Target::Window { hwnd: h, .. } => {
             if !window_alive(*h) {
                 set_clipboard_text(text)?;
@@ -233,6 +260,29 @@ mod tests {
         assert_eq!(capture(&t).unwrap(), "a\r\nb");
         paste_back(&t, "c").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "c");
+    }
+
+    #[test]
+    fn is_claude_code_prompt_file_matches_claude_temp_file() {
+        assert!(is_claude_code_prompt_file(Path::new(r"C:\Users\me\AppData\Local\Temp\claude-prompt-3f9a1c.md")));
+    }
+
+    #[test]
+    fn is_claude_code_prompt_file_rejects_git_commit_message() {
+        assert!(!is_claude_code_prompt_file(Path::new(r"C:\repo\.git\COMMIT_EDITMSG")));
+    }
+
+    #[test]
+    fn file_with_last_response_only_draft_is_captured_and_replaced() {
+        let dir = std::env::temp_dir().join(format!("pe-capture-reply-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("claude-prompt-1.md");
+        let head = "# %%% Claude's last response (for reference; removed on save) %%%\nDone.\n# %%% Write your reply below this line %%%\n";
+        std::fs::write(&path, format!("{head}fix the bug")).unwrap();
+        let t = Target::File(path.clone());
+        assert_eq!(capture(&t).unwrap(), "fix the bug");
+        paste_back(&t, "<task>Fix the bug.</task>").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{head}<task>Fix the bug.</task>"));
     }
 
     #[test]

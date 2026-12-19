@@ -2,13 +2,14 @@ use crate::backends::openai_compat::{groq, openrouter};
 use crate::backends::opencode::OpenCodeBackend;
 use crate::backends::{Backend, Chain};
 use crate::cache::{DEFAULT_CAPACITY, ResultCache};
-use crate::capture::{CaptureError, Target, capture, foreground_target, paste_back};
+use crate::capture::{CaptureError, Target, capture, foreground_target, is_claude_code_prompt_file, paste_back};
 use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use crate::gate::{GateToken, TriggerGate};
 use crate::secrets;
 use serde_json::json;
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -335,4 +336,37 @@ pub fn run_tray() {
                 }
             }
         });
+}
+
+pub fn run_edit(path: PathBuf) -> i32 {
+    let (config, config_error) = load_config();
+    if !is_claude_code_prompt_file(&path) {
+        return std::process::Command::new(&config.fallback_editor)
+            .arg(&path)
+            .status()
+            .map(|s| s.code().unwrap_or(1))
+            .unwrap_or(1);
+    }
+    secrets::import_groq_from_env();
+    let state = AppState {
+        enhancer: RwLock::new(Arc::new(build_enhancer(&config))),
+        session: Mutex::new(None),
+        config,
+        exit_on_close: true,
+        last_state: Mutex::new(None),
+    };
+    base_builder(state)
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            if let Some(msg) = config_error {
+                show_error(&handle, &msg);
+            }
+            if let Some(token) = gate_token() {
+                start_session(&handle, Target::File(path.clone()), token);
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+    0
 }
