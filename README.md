@@ -20,7 +20,7 @@ Backends are tried in this order, moving to the next when one fails or hits its 
 | Backend | Model | Notes |
 |---|---|---|
 | Groq | `openai/gpt-oss-120b` | About one second per prompt. Free tier: about 8,000 tokens a minute, so roughly 3 to 4 prompts a minute. |
-| OpenCode | `big-pickle`, then `deepseek-v4.1-flash-free` | Runs through the local `opencode` CLI (`npm i -g opencode-ai`). Slower (5 to 10 s) and has its own free usage limit. |
+| OpenCode | `big-pickle`, then `deepseek-v4.1-flash-free` | Runs through the local `opencode` CLI (`npm i -g opencode-ai`). Does not work at the moment: OpenCode's free gateway refuses free models for custom agents (see [docs/eval-results.md](docs/eval-results.md)), so this step fails after up to about 90 s. Remove `"opencode"` from `backend_order` to skip it. |
 | OpenRouter | your `:free` models | Optional, off unless you add a key and models. |
 
 Results are cached, so enhancing the same text twice does not spend a request.

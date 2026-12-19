@@ -17,14 +17,14 @@ Read from the installed Claude Code binary on 2026-12-19, not yet watched live:
 Set the editor for your user account, in PowerShell:
 
 ```powershell
-setx EDITOR "\"C:\Users\<you>\AppData\Local\Programs\Prompt Enhancer\prompt-enhancer.exe\" --edit"
+[Environment]::SetEnvironmentVariable('EDITOR', "`"$env:LOCALAPPDATA\Prompt Enhancer\prompt-enhancer.exe`" --edit", 'User')
 ```
 
 Restart the terminal, start Claude Code, type a prompt and press Ctrl+G. The popup opens. Keep writes the result back into Claude Code's input. Discard leaves it as it was.
 
 ## Other programs that use EDITOR
 
-Git uses `EDITOR` when `core.editor` is not set, and on this machine it is not set. When the enhancer is started for a file whose name does not start with `claude-prompt-`, it opens `fallback_editor` from `config.toml` (Notepad by default) and waits for it. To keep git on an editor of your choice regardless:
+Git uses `EDITOR` when `core.editor` is not set. On this machine `core.editor` was set to `vi` on 2026-12-19 so git keeps the editor it used before. When the enhancer is started for a file whose name does not start with `claude-prompt-`, it opens `fallback_editor` from `config.toml` (Notepad by default) and waits for it. To keep git on an editor of your choice regardless:
 
 ```powershell
 git config --global core.editor "notepad"
