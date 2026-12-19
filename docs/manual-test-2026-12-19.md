@@ -16,6 +16,12 @@ Build: debug, `src-tauri/target/debug/prompt-enhancer.exe`.
 ## Found
 
 - Pressing the hotkey when the focus is not in a text box (for example a web page) selected and sent the whole page. Fixed: the app now asks Windows UI Automation what has focus, and anything that is not a confirmed text box gets a "Send this text?" step with a preview. UI Automation reported a Chrome page as not editable (checked live).
+- From the final review, fixed with tests:
+  - The hotkey in a terminal sent Ctrl+C to the running program. Terminal windows are now refused before any key is sent.
+  - Alt+F4 on the popup destroyed it, and the hotkey stopped working until restart. Checked live by `cargo test --test popup_close -- --ignored`: the popup is now hidden instead.
+  - Keep pasted into whatever tab was active if you had switched tabs. Keep now checks the window title and that the window really came to the front; otherwise the text goes on the clipboard.
+  - A request still running after Esc could show its result in the next popup. Each popup now has its own id.
+  - Files, rich text and HTML on the clipboard were lost. Every memory-backed format is now saved and put back (text and HTML checked live).
 
 ## Still to run by hand (plan Task 12, step 3)
 
@@ -29,3 +35,9 @@ Build: debug, `src-tauri/target/debug/prompt-enhancer.exe`.
 8. Arabic or French accented text survives Keep where the enhancer did not touch it.
 9. claude.ai and Claude Desktop message boxes: the hotkey goes straight to the result, with no "Send this text?" step. If the step appears there, UI Automation does not report that box as editable.
 10. Hotkey on a web page with no text box focused: "Send this text?" appears; Cancel sends nothing.
+11. Hotkey in Windows Terminal with Claude Code running: the popup says to use Ctrl+G, and the typed input is untouched.
+12. Esc while "loading", then the hotkey in another window: the second popup shows only its own result.
+13. Switch to another Chrome tab before Keep: the popup says the tab changed and the text is on the clipboard; the other tab is untouched.
+14. Files copied in Explorer, then an enhancement plus Keep: the files can still be pasted.
+15. Ctrl+G in Claude Code with `EDITOR` set: result popup, Keep, the prompt in Claude Code is the result.
+16. Keep after "Send this text?": the result is left on the clipboard.

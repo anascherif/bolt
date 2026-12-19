@@ -103,6 +103,13 @@ impl Config {
 }
 
 pub fn config_dir() -> PathBuf {
+    config_dir_from(std::env::var_os("PE_CONFIG_DIR"))
+}
+
+fn config_dir_from(override_dir: Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(dir) = override_dir.filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("prompt-enhancer")
 }
 
@@ -115,6 +122,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("config.toml")
+    }
+
+    #[test]
+    fn override_dir_wins() {
+        assert_eq!(config_dir_from(Some(r"C:\scratch\pe".into())), PathBuf::from(r"C:\scratch\pe"));
+    }
+
+    #[test]
+    fn empty_override_is_ignored() {
+        assert!(config_dir_from(Some("".into())).ends_with("prompt-enhancer"));
     }
 
     #[test]

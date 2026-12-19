@@ -1,4 +1,6 @@
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +40,7 @@ pub enum ChangeKind {
     Scaffolding,
     Typo,
     Removed,
+    Dropped,
     #[serde(other)]
     Other,
 }
@@ -115,6 +118,42 @@ pub fn verify_sources(resp: &EnhanceResponse, original: &str, answers: &[Answer]
         .collect()
 }
 
+static FENCED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```[^\n]*\n(.*?)```").expect("valid fence pattern"));
+static VERBATIM: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r"`([^`\n]+)`",
+        r#"(https?://[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])"#,
+        r"(\[\[SECRET_\d+\]\])",
+        r"((?:[A-Za-z]:\\|\.{1,2}/|~/|/)?(?:[\w.-]+[/\\])+[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7})\b",
+    ]
+    .iter()
+    .map(|p| Regex::new(p).expect("valid verbatim pattern"))
+    .collect()
+});
+
+fn collapse(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Code, paths, URLs and secret placeholders from the person's text that the rewrite no longer contains.
+/// Whitespace is ignored so re-indented code still counts as kept.
+pub fn missing_verbatim(original: &str, output: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = FENCED.captures_iter(original).map(|c| c[1].trim().to_string()).collect();
+    let prose = FENCED.replace_all(original, " ");
+    for re in VERBATIM.iter() {
+        tokens.extend(re.captures_iter(&prose).map(|c| c[1].trim().to_string()));
+    }
+    let output = collapse(output);
+    let mut missing: Vec<String> = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        let covered = tokens[..i].iter().any(|earlier| earlier.contains(t.as_str()));
+        if !t.is_empty() && !covered && !output.contains(&collapse(t)) {
+            missing.push(t.clone());
+        }
+    }
+    missing
+}
+
 #[cfg(test)]
 pub mod fixtures {
     pub const GOOD: &str = r#"{"status":"enhanced","questions":[],"sections":{"task":"Fix it.","context":null,"requirements":["Run cargo test after fixing the bug."],"constraints":[],"output_format":null,"examples":null,"ask_first":[]},"changes":[{"kind":"typo","summary":"dont -> do not","source_quote":"dont"}]}"#;
@@ -124,6 +163,45 @@ pub mod fixtures {
 mod tests {
     use super::fixtures::GOOD;
     use super::*;
+
+    #[test]
+    fn dropped_path_is_missing() {
+        let m = missing_verbatim("fix src/auth/login.rs and add tests", "<task>\nFix the login.\n</task>");
+        assert_eq!(m, vec!["src/auth/login.rs"]);
+    }
+
+    #[test]
+    fn dropped_placeholder_is_missing() {
+        assert_eq!(missing_verbatim("use [[SECRET_1]] as the key", "Use the key."), vec!["[[SECRET_1]]"]);
+    }
+
+    #[test]
+    fn dropped_url_is_missing() {
+        let m = missing_verbatim("call https://api.example.com/v2/users", "Call the users API.");
+        assert_eq!(m, vec!["https://api.example.com/v2/users"]);
+    }
+
+    #[test]
+    fn inline_code_kept_without_backticks_is_not_missing() {
+        assert!(missing_verbatim("rename `getUser` to `fetchUser`", "Rename getUser to fetchUser.").is_empty());
+    }
+
+    #[test]
+    fn reindented_code_block_is_not_missing() {
+        let original = "fix this:\n```\nfn a() {\n    1\n}\n```";
+        assert!(missing_verbatim(original, "<context>\nfn a() {\n  1\n}\n</context>").is_empty());
+    }
+
+    #[test]
+    fn dropped_code_block_is_missing() {
+        let original = "fix this:\n```\nlet x = y.unwrap();\n```";
+        assert_eq!(missing_verbatim(original, "Fix the unwrap."), vec!["let x = y.unwrap();"]);
+    }
+
+    #[test]
+    fn plain_prose_has_nothing_to_keep() {
+        assert!(missing_verbatim("build a website and/or an app", "Build a website.").is_empty());
+    }
 
     #[test]
     fn parses_plain_json() {

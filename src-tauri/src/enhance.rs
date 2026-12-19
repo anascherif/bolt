@@ -1,7 +1,7 @@
 use crate::backends::{Chain, ChainError, Quota};
 use crate::cache::{ResultCache, cache_key};
 use crate::config::Config;
-use crate::contract::{Answer, Change, ChangeKind, EnhanceResponse, Flag, Question, Status, verify_sources};
+use crate::contract::{Answer, Change, ChangeKind, EnhanceResponse, Flag, Question, Status, missing_verbatim, verify_sources};
 use crate::redact::{Redacted, redact};
 use crate::render::{WORKING_RULES, render};
 use serde::Serialize;
@@ -137,9 +137,19 @@ impl Enhancer {
                 response.sections.ask_first.push(a.question.clone());
             }
         }
-        let flags = verify_sources(&response, prompt, answers);
-        let text = redacted.restore(&render(&response.sections, self.config.output_format, self.config.working_rules));
+        let mut flags = verify_sources(&response, prompt, answers);
+        let rendered = render(&response.sections, self.config.output_format, self.config.working_rules);
         let mut changes: Vec<Change> = response.changes.iter().map(|c| restore_change(redacted, c)).collect();
+        for token in missing_verbatim(prompt, &rendered) {
+            flags.push(Flag { change_index: changes.len(), reason: "dropped".into() });
+            let token = redacted.restore(&token);
+            changes.push(Change {
+                kind: ChangeKind::Dropped,
+                summary: "Missing from the result".into(),
+                source_quote: Some(token),
+            });
+        }
+        let text = redacted.restore(&rendered);
         if self.config.working_rules {
             changes.extend(WORKING_RULES.iter().map(|rule| Change {
                 kind: ChangeKind::Scaffolding,
@@ -306,7 +316,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn crlf_survives_round_trip() {
+    async fn dropped_path_is_flagged_as_missing() {
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "Fix the login.", json!([])))]));
+        let e = enhancer("dropped", &fake, Config::default());
+        let EnhanceOutcome::Result { changes, flags, .. } =
+            e.enhance(&input("fix src/auth/login.rs")).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].reason, "dropped");
+        let c = &changes[flags[0].change_index];
+        assert_eq!(c.kind, ChangeKind::Dropped);
+        assert_eq!(c.source_quote.as_deref(), Some("src/auth/login.rs"));
+    }
+
+    #[tokio::test]
+    async fn dropped_secret_is_reported_restored() {
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "Use the key.", json!([])))]));
+        let e = enhancer("dropped-secret", &fake, no_rules());
+        let EnhanceOutcome::Result { changes, flags, .. } =
+            e.enhance(&input("use ghp_AAAAAAAAAAAAAAAAAAAAAAAA here")).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(flags.len(), 1);
+        assert_eq!(changes[flags[0].change_index].source_quote.as_deref(), Some("ghp_AAAAAAAAAAAAAAAAAAAAAAAA"));
+    }
+
+    #[tokio::test]
+    async fn model_crlf_reply_is_passed_through() {
         let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "line one\r\nline two", json!([])))]));
         let e = enhancer("crlf", &fake, no_rules());
         let EnhanceOutcome::Result { text, .. } = e.enhance(&input("line one\r\nline two")).await.unwrap() else { panic!() };
