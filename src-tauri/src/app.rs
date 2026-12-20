@@ -601,7 +601,8 @@ pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![submit_answers,
+        .invoke_handler(tauri::generate_handler![
+            submit_answers,
             keep,
             discard,
             save_keys,
