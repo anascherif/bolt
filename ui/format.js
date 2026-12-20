@@ -10,6 +10,7 @@ function tagRanges(text) {
 
 const SYMBOLS = {
   from_answer: { sym: ">", tone: "answer" },
+  from_context: { sym: ">", tone: "answer" },
   scaffolding: { sym: "+", tone: "add" },
   other: { sym: "+", tone: "add" },
   removed: { sym: "-", tone: "removed" },
@@ -25,6 +26,7 @@ const PILL_TONES = {
   structure: "ink",
   clarified: "ink",
   from_answer: "answer",
+  from_context: "answer",
   scaffolding: "app",
   other: "app",
 };
@@ -40,4 +42,8 @@ function grantCap(asked, got, current) {
   return asked < current - 0.5 ? Infinity : current;
 }
 
-if (typeof module !== "undefined") module.exports = { tagRanges, diffSymbol, pillTone, grantCap };
+function contextChip(label) {
+  return label ? `Follow-up to: ${label}` : null;
+}
+
+if (typeof module !== "undefined") module.exports = { tagRanges, diffSymbol, pillTone, grantCap, contextChip };

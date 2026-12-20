@@ -29,6 +29,10 @@ impl<T> SessionSlot<T> {
         self.current.as_ref().map(|(id, p)| (*id, p))
     }
 
+    pub fn current_mut(&mut self, id: u64) -> Option<&mut T> {
+        self.current.as_mut().filter(|(i, _)| *i == id).map(|(_, t)| t)
+    }
+
     pub fn end(&mut self) {
         self.current = None;
         self.keeping = false;
@@ -121,5 +125,15 @@ mod tests {
         slot.end();
         slot.start("b");
         assert_eq!(slot.begin_keep(), Some(&"b"));
+    }
+
+    #[test]
+    fn current_mut_changes_only_the_named_session() {
+        let mut slot = SessionSlot::default();
+        let old = slot.start(1);
+        let id = slot.start(2);
+        assert!(slot.current_mut(old).is_none());
+        *slot.current_mut(id).unwrap() = 3;
+        assert_eq!(slot.current(), Some((id, &3)));
     }
 }

@@ -7,9 +7,11 @@ use crate::capture::{
     is_claude_code_prompt_file, is_terminal_host, leave_result_on_clipboard, paste_back, set_hit_area, should_clear_selection,
 };
 use crate::config::{BackendKind, Config, config_dir};
+use crate::context::{ConversationContext, for_claude_code};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use crate::gate::{GateToken, TriggerGate};
+use crate::history::{Entry, History};
 use crate::popup_layout::{
     Anchor, Placement, Point, Rect, Side, Theme, box_or_cursor, hit_area, is_user_move, layout, moved_by_user, theme_for,
 };
@@ -31,6 +33,7 @@ pub struct Session {
     pub target: Target,
     pub original: Option<String>,
     pub focus: Focus,
+    pub context: Option<ConversationContext>,
     _token: GateToken<'static>,
 }
 
@@ -42,6 +45,39 @@ pub struct AppState {
     pub last_state: Mutex<Option<serde_json::Value>>,
     pub layout: Mutex<LayoutState>,
     pub edit_terminal: Option<isize>,
+    pub history: Mutex<History>,
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn history_path() -> PathBuf {
+    config_dir().join("history.jsonl")
+}
+
+// Claude Code keeps its own transcript; only chat apps need Bolt's record.
+pub fn history_entry(target: &Target, text: &str, at: u64) -> Option<Entry> {
+    match target {
+        Target::Window { exe, title, .. } => Some(Entry { exe: exe.clone(), title: title.clone(), at, text: text.to_string() }),
+        Target::File(_) => None,
+    }
+}
+
+async fn context_for(app: &AppHandle, target: &Target) -> Option<ConversationContext> {
+    let state = app.state::<AppState>();
+    if !state.config.use_context {
+        return None;
+    }
+    match target {
+        Target::File(path) => {
+            let path = path.clone();
+            tauri::async_runtime::spawn_blocking(move || for_claude_code(&path)).await.ok().flatten()
+        }
+        Target::Window { exe, title, .. } => {
+            state.history.lock().expect("history lock").context_for(exe, title, now_secs())
+        }
+    }
 }
 
 pub struct LayoutState {
@@ -285,11 +321,17 @@ fn update_tray(app: &AppHandle, outcome: &EnhanceOutcome) {
     }
 }
 
-pub async fn run_enhance(app: AppHandle, session_id: u64, original: String, answers: Vec<Answer>) {
+pub async fn run_enhance(
+    app: AppHandle,
+    session_id: u64,
+    original: String,
+    answers: Vec<Answer>,
+    context: Option<ConversationContext>,
+) {
     let state = app.state::<AppState>();
     let enhancer = state.enhancer.read().expect("enhancer lock").clone();
     emit_for(&app, session_id, json!({"kind": "loading"}));
-    match enhancer.enhance(&EnhanceInput { original, answers, context: None }).await {
+    match enhancer.enhance(&EnhanceInput { original, answers, context }).await {
         Ok(outcome) => {
             update_tray(&app, &outcome);
             emit_for(&app, session_id, serde_json::to_value(&outcome).unwrap_or_default());
@@ -316,18 +358,19 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
         let state = app.state::<AppState>();
         match captured {
             Ok((text, focus)) => {
-                let session = Session { target, original: Some(text.clone()), focus, _token: token };
+                let context = context_for(&app, &target).await;
+                let session = Session { target, original: Some(text.clone()), focus, context: context.clone(), _token: token };
                 let id = state.session.lock().expect("session lock").start(session);
                 show_popup(&app);
                 if focus == Focus::Editable {
-                    run_enhance(app.clone(), id, text, vec![]).await;
+                    run_enhance(app.clone(), id, text, vec![], context).await;
                 } else {
                     let preview: String = text.chars().take(600).collect();
                     emit_for(&app, id, json!({"kind": "confirm", "preview": preview, "chars": text.chars().count()}));
                 }
             }
             Err(e) => {
-                let session = Session { target, original: None, focus: Focus::Unknown, _token: token };
+                let session = Session { target, original: None, focus: Focus::Unknown, context: None, _token: token };
                 state.session.lock().expect("session lock").start(session);
                 show_error(&app, &e.to_string());
             }
@@ -366,15 +409,31 @@ fn close_popup(app: &AppHandle) {
     }
 }
 
-fn current_original(state: &AppState) -> Option<(u64, String)> {
+fn current_original(state: &AppState) -> Option<(u64, String, Option<ConversationContext>)> {
     let slot = state.session.lock().expect("session lock");
-    slot.current().and_then(|(id, s)| Some((id, s.original.clone()?)))
+    slot.current().and_then(|(id, s)| Some((id, s.original.clone()?, s.context.clone())))
 }
 
 #[tauri::command]
 async fn submit_answers(app: AppHandle, state: State<'_, AppState>, answers: Vec<Answer>) -> Result<(), String> {
-    let Some((id, original)) = current_original(&state) else { return Err("no prompt to enhance".into()) };
-    run_enhance(app, id, original, answers).await;
+    let Some((id, original, context)) = current_original(&state) else { return Err("no prompt to enhance".into()) };
+    run_enhance(app, id, original, answers, context).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn drop_context(app: AppHandle, state: State<'_, AppState>, session: Option<u64>) -> Result<(), String> {
+    let original = {
+        let mut slot = state.session.lock().expect("session lock");
+        let id = match session {
+            Some(id) => id,
+            None => slot.current().map(|(id, _)| id).ok_or("no prompt to enhance")?,
+        };
+        let s = slot.current_mut(id).ok_or("no prompt to enhance")?;
+        s.context = None;
+        (id, s.original.clone().ok_or("no prompt to enhance")?)
+    };
+    run_enhance(app, original.0, original.1, vec![], None).await;
     Ok(())
 }
 
@@ -389,6 +448,7 @@ async fn keep(app: AppHandle, state: State<'_, AppState>, text: String, session:
         .map(|s| (s.target.clone(), s.focus))
     };
     let Some((target, focus)) = begun else { return Err("nothing to replace".into()) };
+    let entry = history_entry(&target, &text, now_secs()).filter(|_| state.config.keep_history && state.config.use_context);
     if let Some(win) = app.get_webview_window("popup") {
         let _ = win.hide();
     }
@@ -398,6 +458,9 @@ async fn keep(app: AppHandle, state: State<'_, AppState>, text: String, session:
         .unwrap_or_else(|e| Err(CaptureError::Os(e.to_string())));
     match result {
         Ok(()) => {
+            if let Some(e) = entry {
+                state.history.lock().expect("history lock").push(e);
+            }
             close_popup(&app);
             Ok(())
         }
@@ -411,8 +474,8 @@ async fn keep(app: AppHandle, state: State<'_, AppState>, text: String, session:
 
 #[tauri::command]
 async fn confirm_send(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let Some((id, original)) = current_original(&state) else { return Err("no text to send".into()) };
-    run_enhance(app, id, original, vec![]).await;
+    let Some((id, original, context)) = current_original(&state) else { return Err("no text to send".into()) };
+    run_enhance(app, id, original, vec![], context).await;
     Ok(())
 }
 
@@ -538,7 +601,15 @@ pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state, confirm_send, fit_popup])
+        .invoke_handler(tauri::generate_handler![submit_answers,
+            keep,
+            discard,
+            save_keys,
+            current_state,
+            confirm_send,
+            fit_popup,
+            drop_context
+        ])
 }
 
 pub fn run_tray() {
@@ -555,6 +626,7 @@ pub fn run_tray() {
         last_state: Mutex::new(None),
         layout: Mutex::new(LayoutState::new(Theme::Light)),
         edit_terminal: None,
+        history: Mutex::new(History::load(history_path())),
     };
     let hotkey = config.hotkey.clone();
     base_builder(state)
@@ -609,6 +681,7 @@ pub fn run_edit(path: PathBuf) -> i32 {
         last_state: Mutex::new(None),
         layout: Mutex::new(LayoutState::new(Theme::Terminal)),
         edit_terminal,
+        history: Mutex::new(History::load(history_path())),
     };
     base_builder(state)
         .setup(move |app| {
@@ -679,5 +752,13 @@ mod tests {
         let attempts = vec![("groq".to_string(), "401 invalid key".to_string())];
         let msg = describe(&EnhanceError::AllFailed(ChainError { attempts }));
         assert!(msg.contains("groq: 401 invalid key"), "{msg}");
+    }
+
+    #[test]
+    fn kept_text_is_recorded_for_windows_only() {
+        let window = Target::Window { hwnd: 1, exe: "chrome.exe".into(), title: "Garden - Claude".into() };
+        let e = history_entry(&window, "add a blog", 42).unwrap();
+        assert_eq!((e.exe.as_str(), e.title.as_str(), e.at, e.text.as_str()), ("chrome.exe", "Garden - Claude", 42, "add a blog"));
+        assert!(history_entry(&Target::File("x".into()), "add a blog", 42).is_none());
     }
 }

@@ -5,6 +5,7 @@ const KIND_LABEL = {
   structure: "Reorganised",
   clarified: "Made explicit",
   from_answer: "From your answer",
+  from_context: "From the conversation",
   typo: "Spelling and grammar",
   removed: "Removed",
   dropped: "Left out",
@@ -219,9 +220,9 @@ function renderQuestions(qs) {
 }
 
 function flagReason(reason) {
-  return reason === "dropped"
-    ? "You wrote this, but the result left it out - add it back before keeping"
-    : "Not in your text - check this before keeping";
+  if (reason === "dropped") return "You wrote this, but the result left it out - add it back before keeping";
+  if (reason === "not in the conversation") return "Not in the conversation - check this before keeping";
+  return "Not in your text - check this before keeping";
 }
 
 function changeItem(c) {
@@ -269,6 +270,10 @@ function renderResult(r) {
     else changes.append(changeItem(c));
   });
   document.querySelector(".changes-box").hidden = r.changes.length === 0;
+  const chip = contextChip(r.context_label);
+  $("context").hidden = !chip;
+  $("context-label").textContent = chip ?? "";
+  $("context-label").title = chip ?? "";
 
   const n = flagged.size;
   if (theme === "terminal") {
@@ -377,6 +382,12 @@ $("qform").addEventListener("submit", (e) => {
   if (!closing()) send(false);
 });
 $("keep").addEventListener("click", keep);
+$("context-drop").addEventListener("click", () => {
+  if (closing()) return;
+  invoke("drop_context", { session: lastSession ?? null }).catch((e) =>
+    render({ kind: "error", message: String(e), theme, session: lastSession }),
+  );
+});
 $("discard").addEventListener("click", discard);
 $("close").addEventListener("click", discard);
 $("cancel").addEventListener("click", discard);

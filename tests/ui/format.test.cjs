@@ -1,7 +1,18 @@
 const assert = require("node:assert/strict");
-const { tagRanges, diffSymbol, pillTone, grantCap } = require("../../ui/format.js");
+const { tagRanges, diffSymbol, pillTone, grantCap, contextChip } = require("../../ui/format.js");
 
 const tests = {
+  "context chip names the conversation"() {
+    assert.equal(contextChip("Habit tracker"), "Follow-up to: Habit tracker");
+  },
+  "no label means no chip"() {
+    assert.equal(contextChip(""), null);
+    assert.equal(contextChip(null), null);
+  },
+  "facts from the conversation look like facts from answers"() {
+    assert.deepEqual(diffSymbol("from_context", false), { sym: ">", tone: "answer" });
+    assert.equal(pillTone("from_context"), "answer");
+  },
   "a full grant leaves the card free to grow"() {
     assert.equal(grantCap(400, 400, Infinity), Infinity);
   },

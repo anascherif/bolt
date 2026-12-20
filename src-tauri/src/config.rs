@@ -21,6 +21,8 @@ pub struct Config {
     pub ask_questions: bool,
     pub max_questions: usize,
     pub working_rules: bool,
+    pub use_context: bool,
+    pub keep_history: bool,
     pub disabled_apps: Vec<String>,
     pub fallback_editor: String,
 }
@@ -36,6 +38,8 @@ impl Default for Config {
             ask_questions: true,
             max_questions: 4,
             working_rules: true,
+            use_context: true,
+            keep_history: true,
             disabled_apps: vec![],
             fallback_editor: "notepad.exe".into(),
         }
@@ -227,5 +231,20 @@ mod tests {
         assert_eq!(c.hotkey, "Ctrl+Alt+P");
         assert_eq!(c.max_questions, 4);
         assert_eq!(c.backend_order, vec![BackendKind::Groq, BackendKind::Openrouter]);
+    }
+
+    #[test]
+    fn context_settings_default_on() {
+        let c = Config::default();
+        assert!(c.use_context);
+        assert!(c.keep_history);
+    }
+
+    #[test]
+    fn old_config_without_context_keys_loads() {
+        let path = temp_path("old-context");
+        std::fs::write(&path, "hotkey = \"Ctrl+Alt+P\"\nworking_rules = false\n").unwrap();
+        let c = Config::load_or_create(&path).unwrap();
+        assert!(c.use_context && c.keep_history);
     }
 }
