@@ -52,3 +52,9 @@ Build: release, installed with `Bolt_0.1.0_x64-setup.exe /S`, hotkey Ctrl+Shift+
 - With no usable backend the popup only said "Every backend failed". Fixed: it now says no backend is ready and where to add a key (test `empty_chain_says_which_step_is_missing`, checked live).
 - Not fixed, known limit: the first hotkey after Chrome starts asks "Send this text?" even in a text box. Chrome turns its accessibility on at the first UI Automation query but reports the window, not the text box, until focus moves. Reproduced with a throwaway Chrome profile; waiting or searching the tree did not help. The extra step is the safe direction.
 - Not fixed, minor: after Discard the original text stays selected, so the next key typed replaces it (Ctrl+Z brings it back).
+
+## After a restart (2026-12-20)
+
+- Autostart: pass. Windows started Bolt from the HKCU Run value at 01:06:51, three minutes after logon at 01:03:44. The delay comes from Windows running the machine-wide startup entries first, about 30 s each; Bolt came last in the user list.
+- Hotkey and Keep in a test window: pass. The popup opened 410 ms after the hotkey and Keep pasted the result. The clipboard was restored.
+- The first request after the restart took more than 5 s. A Keep pressed while the popup is still loading does nothing, so nothing was pasted early.
