@@ -22,7 +22,7 @@
         console.log("invoke", cmd, JSON.stringify(args ?? {}));
         if (cmd === "fit_popup") {
           __pv.lastHeight = args.height;
-          return __pv.fit;
+          return { ...__pv.fit, height: Math.min(args.height, __pv.grant ?? Infinity) };
         }
         return null;
       },

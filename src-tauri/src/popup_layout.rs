@@ -10,6 +10,7 @@ pub const FREE_W: i32 = 560;
 pub const DOCK_MIN_W: i32 = 520;
 pub const EDGE: i32 = 8;
 pub const POINTER_INSET: i32 = 24;
+pub const MIN_CARD_H: i32 = 260;
 const CURSOR_OFFSET: i32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,16 +142,24 @@ fn near_box(anchor: Rect, monitor: Rect, window_h: i32, scale: f64) -> Placement
         monitor.x + edge,
         monitor.right() - edge,
     );
-    let h = cap_height(window_h, monitor);
-    let card_h = h - 2 * margin;
+    let card_h = cap_height(window_h, monitor) - 2 * margin;
     let gap = px(GAP, scale);
     let (top, bottom) = (monitor.y + edge, monitor.bottom() - edge);
     let x = card_x - margin;
     let w = card_w + 2 * margin;
-    let (side, card_y) = if anchor.y - gap - card_h >= top {
-        (Side::Above, anchor.y - gap - card_h)
-    } else if anchor.bottom() + gap + card_h <= bottom {
-        (Side::Below, anchor.bottom() + gap)
+    let room_above = anchor.y - gap - top;
+    let room_below = bottom - (anchor.bottom() + gap);
+    let (side, card_h) = if card_h <= room_above {
+        (Side::Above, card_h)
+    } else if card_h <= room_below {
+        (Side::Below, card_h)
+    } else if room_above.max(room_below) >= px(MIN_CARD_H, scale) {
+        // Staying attached to the box beats covering it; the card scrolls inside the smaller height.
+        if room_above >= room_below {
+            (Side::Above, room_above)
+        } else {
+            (Side::Below, room_below)
+        }
     } else {
         // A tall box on a short screen: the card has to cover part of it, so it points at nothing.
         let card_y = keep_inside(anchor.bottom() + gap, card_h, top, bottom);
@@ -158,10 +167,15 @@ fn near_box(anchor: Rect, monitor: Rect, window_h: i32, scale: f64) -> Placement
             x,
             y: card_y - margin,
             w,
-            h,
+            h: card_h + 2 * margin,
             side: Side::Free,
             pointer_x: None,
         };
+    };
+    let h = card_h + 2 * margin;
+    let card_y = match side {
+        Side::Above => anchor.y - gap - card_h,
+        _ => anchor.bottom() + gap,
     };
     let inset = px(POINTER_INSET, scale) + margin;
     let pointer_x = (anchor.center_x() - x).clamp(inset, w - inset);
@@ -289,8 +303,25 @@ mod tests {
     }
 
     #[test]
+    fn card_shrinks_into_the_roomier_side() {
+        let p = layout(&text_box(Rect { x: 400, y: 540, w: 800, h: 150 }), 700, 1.0);
+        assert_eq!(p.side, Side::Above);
+        assert_eq!(p.y + p.h - MARGIN, 540 - GAP);
+        assert_eq!(p.y + MARGIN, MON.y + EDGE);
+        assert!(p.pointer_x.is_some());
+    }
+
+    #[test]
+    fn card_shrinks_below_when_below_has_more_room() {
+        let p = layout(&text_box(Rect { x: 400, y: 200, w: 800, h: 150 }), 900, 1.0);
+        assert_eq!(p.side, Side::Below);
+        assert_eq!(p.y + MARGIN, 350 + GAP);
+        assert_eq!(p.y + p.h - MARGIN, MON.bottom() - EDGE);
+    }
+
+    #[test]
     fn card_that_fits_neither_side_stays_on_screen() {
-        let p = layout(&text_box(Rect { x: 400, y: 600, w: 800, h: 340 }), 700, 1.0);
+        let p = layout(&text_box(Rect { x: 400, y: 200, w: 800, h: 700 }), 700, 1.0);
         let (card_top, card_bottom) = (p.y + MARGIN, p.y + p.h - MARGIN);
         assert!(card_top >= MON.y + EDGE && card_bottom <= MON.bottom() - EDGE, "{p:?}");
         assert_eq!(p.side, Side::Free);

@@ -126,7 +126,7 @@ main { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .q .why { display: block; color: var(--muted); font-size: 12.5px; }
 .q input { display: block; width: 100%; margin-top: 5px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
 
-.changes-box { flex: none; max-height: 150px; overflow-y: auto; padding: 0 16px 10px; }
+.changes-box { flex: 0 1 auto; min-height: 40px; max-height: 150px; overflow-y: auto; padding: 0 16px 10px; }
 .flags li { margin-bottom: 6px; padding: 6px 10px; border-radius: 8px; background: var(--flag-bg); color: var(--flag-text); font-size: 12.5px; }
 .flags .why { display: block; }
 .changes { display: flex; flex-wrap: wrap; gap: 6px; }

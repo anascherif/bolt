@@ -32,6 +32,7 @@ let closeTimer = 0;
 let resizeTimer = 0;
 let reported = 0;
 let fitQueued = false;
+let granted = Infinity;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -61,15 +62,20 @@ function stagePadding() {
   return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
 }
 
-// Rust caps the window at 70% of the work area; the card must fit inside that cap, not the current window.
+// Rust caps the window at 70% of the work area, and near a crowded box it grants less; the card must fit
+// what was granted, not the current window, or a growing card could never ask for more.
 function capCard() {
-  const cap = Math.floor(screen.availHeight * 0.7) - stagePadding();
+  const cap = Math.min(Math.floor(screen.availHeight * 0.7), granted) - stagePadding();
   document.documentElement.style.setProperty("--card-max", `${cap}px`);
 }
 
 function applyFit(r) {
   if (!r) return;
   setSide(r.side);
+  if (r.height != null && r.height !== granted) {
+    granted = r.height;
+    capCard();
+  }
   if (r.pointer_x != null) document.documentElement.style.setProperty("--pointer-x", `${r.pointer_x}px`);
 }
 
@@ -271,6 +277,8 @@ function render(state) {
   lastSession = state.session;
   setTheme(state.theme);
   if (fresh || body.classList.contains("closed")) open();
+  granted = Infinity;
+  capCard();
   changeView(() => {
     switch (state.kind) {
       case "loading":

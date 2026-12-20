@@ -10,7 +10,7 @@ use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use crate::gate::{GateToken, TriggerGate};
-use crate::popup_layout::{Anchor, Point, Rect, Side, Theme, layout, theme_for};
+use crate::popup_layout::{Anchor, Placement, Point, Rect, Side, Theme, layout, theme_for};
 use crate::secrets;
 use crate::session::SessionSlot;
 use serde::Serialize;
@@ -58,6 +58,12 @@ impl LayoutState {
 pub struct FitResult {
     pub side: Side,
     pub pointer_x: Option<f64>,
+    pub height: f64,
+}
+
+// The page needs the granted height: near a crowded box the window can be shorter than it asked for.
+pub fn fit_result(p: &Placement, scale: f64) -> FitResult {
+    FitResult { side: p.side, pointer_x: p.pointer_x.map(|x| x as f64 / scale), height: p.h as f64 / scale }
 }
 
 // Height of the loading card, margins included, in CSS px: the page reports the real height once it renders.
@@ -177,7 +183,7 @@ fn place_popup(app: &AppHandle, height_css: f64) -> Option<FitResult> {
     let p = layout(&anchor, (height_css * scale).round() as i32, scale);
     let _ = win.set_size(PhysicalSize::new(p.w.max(1) as u32, p.h.max(1) as u32));
     let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
-    Some(FitResult { side: p.side, pointer_x: p.pointer_x.map(|x| x as f64 / scale) })
+    Some(fit_result(&p, scale))
 }
 
 fn show_popup(app: &AppHandle) {
@@ -553,6 +559,13 @@ pub fn run_edit(path: PathBuf) -> i32 {
 mod tests {
     use super::*;
     use crate::backends::ChainError;
+
+    #[test]
+    fn fit_result_is_in_css_pixels() {
+        let p = Placement { x: 10, y: 20, w: 1152, h: 570, side: Side::Above, pointer_x: Some(330) };
+        let r = fit_result(&p, 1.5);
+        assert_eq!((r.side, r.pointer_x, r.height), (Side::Above, Some(220.0), 380.0));
+    }
 
     #[test]
     fn decorate_adds_theme_and_session() {
