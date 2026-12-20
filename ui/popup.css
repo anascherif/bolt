@@ -137,7 +137,7 @@ main { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .changes .tone-app .dot { background: var(--app); }
 
 .editor { position: relative; flex: 0 1 auto; min-height: 72px; margin: 0 12px; border-radius: 10px; background: var(--soft); }
-.editor:focus-within { box-shadow: 0 0 0 1px rgba(23, 24, 28, .2); }
+.editor:focus-within { box-shadow: 0 0 0 1px var(--muted); }
 #output-hl, #output {
   position: absolute;
   inset: 0;
@@ -194,9 +194,7 @@ main { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .theme-terminal .rewriting { display: block; color: var(--muted); }
 .theme-terminal .lead { padding: 10px 16px 8px; }
 .theme-terminal .view .actions { gap: 18px; padding: 10px 16px 12px; }
-.theme-terminal .actions .primary { order: 1; }
-.theme-terminal .actions .plain { order: 2; }
-.theme-terminal .actions .meta { order: 3; margin: 0 0 0 auto; font-size: inherit; }
+.theme-terminal .actions .meta { margin: 0 0 0 auto; font-size: inherit; }
 .theme-terminal button { padding: 2px 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--muted); font: 400 13px var(--mono); text-transform: lowercase; }
 .theme-terminal button:hover { background: transparent; color: var(--ink); }
 .theme-terminal button kbd { order: -1; padding: 0 6px; border-radius: 4px; background: var(--chip); color: var(--ink); font: inherit; opacity: 1; }

@@ -51,6 +51,16 @@ function setTheme(t) {
   body.classList.toggle("theme-terminal", theme === "terminal");
   if (theme === "terminal") setSide("docked");
   else if (body.classList.contains("side-docked")) setSide("free");
+  orderActions();
+}
+
+// Tab follows the DOM, so the buttons are moved rather than reordered with CSS.
+function orderActions() {
+  const order = theme === "terminal" ? ["primary", "plain", "meta"] : ["meta", "plain", "primary"];
+  const rank = (e) => order.findIndex((c) => e.classList.contains(c));
+  for (const footer of document.querySelectorAll(".actions")) {
+    for (const e of [...footer.children].sort((a, b) => rank(a) - rank(b))) footer.append(e);
+  }
 }
 
 function setSide(side) {
@@ -165,6 +175,7 @@ function open() {
   clearTimeout(closeTimer);
   closeTimer = 0;
   reported = 0;
+  granted = Infinity;
   capCard();
   body.classList.remove("closing", "closed", "opening");
   if (reducedMotion.matches) return;
@@ -179,11 +190,12 @@ function closing() {
 
 function closeThen(command) {
   if (closing()) return;
+  const session = lastSession ?? null;
   body.classList.add("closing");
   closeTimer = setTimeout(() => {
     closeTimer = 0;
     body.classList.replace("closing", "closed");
-    invoke(command).catch(() => {});
+    invoke(command, { session }).catch(() => {});
   }, reducedMotion.matches ? 0 : CLOSE_MS);
 }
 
@@ -283,8 +295,8 @@ function render(state) {
   lastSession = state.session;
   setTheme(state.theme);
   if (fresh || body.classList.contains("closed")) open();
-  granted = Infinity;
-  capCard();
+  // Rust may have resized the window for this state, so the height is reported again even if unchanged.
+  reported = 0;
   changeView(() => {
     switch (state.kind) {
       case "loading":
@@ -298,11 +310,13 @@ function render(state) {
         break;
       case "confirm":
         $("confirm-preview").textContent = state.preview + (state.chars > state.preview.length ? "\n..." : "");
+        $("confirm-preview").scrollTop = 0;
         $("confirm-meta").textContent = `${state.chars} characters`;
         show("confirm", "Send this text?");
         break;
       case "error":
         $("error-text").textContent = state.message;
+        $("error-text").scrollTop = 0;
         show("error", "Nothing was changed");
         break;
     }
@@ -348,7 +362,7 @@ async function keep() {
   if (closing()) return;
   body.classList.add("closed");
   try {
-    await invoke("keep", { text: out.value });
+    await invoke("keep", { text: out.value, session: lastSession ?? null });
   } catch (_) {
     if (body.classList.contains("closed")) open();
   }
