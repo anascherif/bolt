@@ -4,12 +4,12 @@ use crate::config::Config;
 use crate::context::{ConversationContext, Stage};
 use crate::contract::{Answer, Change, ChangeKind, EnhanceResponse, Flag, Question, Status, missing_verbatim, verify_sources};
 use crate::redact::{Redacted, redact};
-use crate::render::{WORKING_RULES, adds_working_rules, render};
+use crate::render::{WORKING_RULES, adds_working_rules, render, strip_suggestions};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
-pub const PROMPT_VERSION: &str = "v3";
-pub static SYSTEM_PROMPT: &str = include_str!("../../prompts/enhancer.v3.md");
+pub const PROMPT_VERSION: &str = "v4";
+pub static SYSTEM_PROMPT: &str = include_str!("../../prompts/enhancer.v4.md");
 pub const MAX_INPUT_CHARS: usize = 12_000;
 
 #[derive(Debug, Clone)]
@@ -160,6 +160,7 @@ impl Enhancer {
                 response.sections.ask_first.push(a.question.clone());
             }
         }
+        response.sections = strip_suggestions(response.sections);
         let mut flags = verify_sources(&response, prompt, answers, context);
         let rendered = render(&response.sections, self.config.output_format, self.config.working_rules);
         let mut changes: Vec<Change> = response.changes.iter().map(|c| restore_change(redacted, c)).collect();

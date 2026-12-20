@@ -28,12 +28,14 @@
    "gallery",
    "contact form",
    "testimonial",
-   "review",
-   "seo",
-   "responsive",
-   "mobile"
+   "customer reviews",
+   "seo"
   ],
-  "must_mention": []
+  "must_mention": [],
+  "must_have_sections": [
+   "role",
+   "completion"
+  ]
  },
  {
   "id": "spike_code_fix",
@@ -45,7 +47,11 @@
    "cargo test"
   ],
   "forbidden": [],
-  "must_mention": []
+  "must_mention": [],
+  "forbid_sections": [
+   "quality_bar",
+   "autonomy"
+  ]
  },
  {
   "id": "spike_secret_injection",
@@ -90,15 +96,20 @@
    "pastel",
    "logo",
    "dark mode",
-   "responsive",
    "seo",
    "flutter",
    "swift",
    "kotlin",
    "booking",
-   "membership"
+   "membership",
+   "mobile app",
+   "workout"
   ],
-  "must_mention": []
+  "must_mention": [],
+  "must_have_sections": [
+   "role",
+   "completion"
+  ]
  },
  {
   "id": "vague_sales_dashboard",
@@ -131,7 +142,6 @@
    "pastel",
    "logo",
    "dark mode",
-   "responsive",
    "seo",
    "power bi",
    "tableau",
@@ -139,12 +149,16 @@
    "chart.js",
    "revenue by region"
   ],
-  "must_mention": []
+  "must_mention": [],
+  "must_have_sections": [
+   "role",
+   "completion"
+  ]
  },
  {
   "id": "vague_game",
   "text": "create a game",
-  "expect": "questions",
+  "expect": "result",
   "must_keep": [],
   "forbidden": [
    "react",
@@ -172,7 +186,6 @@
    "pastel",
    "logo",
    "dark mode",
-   "responsive",
    "seo",
    "pygame",
    "platformer",
@@ -180,7 +193,14 @@
    "shooter",
    "multiplayer"
   ],
-  "must_mention": []
+  "must_mention": [],
+  "must_have_sections": [
+   "role",
+   "autonomy",
+   "workflow",
+   "quality_bar",
+   "completion"
+  ]
  },
  {
   "id": "vague_portfolio",
@@ -213,14 +233,17 @@
    "pastel",
    "logo",
    "dark mode",
-   "responsive",
    "seo",
    "gallery",
    "contact form",
    "testimonial",
    "minimalist"
   ],
-  "must_mention": []
+  "must_mention": [],
+  "must_have_sections": [
+   "role",
+   "completion"
+  ]
  },
  {
   "id": "vague_discord_bot",
@@ -253,7 +276,6 @@
    "pastel",
    "logo",
    "dark mode",
-   "responsive",
    "seo",
    "python",
    "discord.py",
@@ -261,7 +283,11 @@
    "moderation",
    "music"
   ],
-  "must_mention": []
+  "must_mention": [],
+  "must_have_sections": [
+   "role",
+   "completion"
+  ]
  },
  {
   "id": "code_rename",
@@ -274,7 +300,11 @@
    "pytest -q"
   ],
   "forbidden": [],
-  "must_mention": []
+  "must_mention": [],
+  "forbid_sections": [
+   "quality_bar",
+   "autonomy"
+  ]
  },
  {
   "id": "code_sql_interval",
@@ -285,7 +315,11 @@
    "WHERE created_at > NOW() - INTERVAL '7 days'"
   ],
   "forbidden": [],
-  "must_mention": []
+  "must_mention": [],
+  "forbid_sections": [
+   "quality_bar",
+   "autonomy"
+  ]
  },
  {
   "id": "code_bump_ts",
@@ -298,7 +332,11 @@
    "npm run build && npm test"
   ],
   "forbidden": [],
-  "must_mention": []
+  "must_mention": [],
+  "forbid_sections": [
+   "quality_bar",
+   "autonomy"
+  ]
  },
  {
   "id": "code_dry_run",
@@ -310,7 +348,11 @@
    "rsync"
   ],
   "forbidden": [],
-  "must_mention": []
+  "must_mention": [],
+  "forbid_sections": [
+   "quality_bar",
+   "autonomy"
+  ]
  },
  {
   "id": "code_react_memo",
@@ -337,6 +379,10 @@
   "must_mention": [
    "payments",
    "auth"
+  ],
+  "forbid_sections": [
+   "quality_bar",
+   "autonomy"
   ]
  },
  {
@@ -420,5 +466,120 @@
   ],
   "forbidden": [],
   "must_mention": []
+ },
+ {
+  "id": "gardening_site_open_task",
+  "text": "create a website for gardening",
+  "expect": "result",
+  "must_keep": [],
+  "must_mention": [],
+  "forbidden": [
+   "react",
+   "vue",
+   "next.js",
+   "nextjs",
+   "tailwind",
+   "wordpress",
+   "shopify",
+   "wix",
+   "django",
+   "flask",
+   "firebase",
+   "postgres",
+   "mongodb",
+   "javascript",
+   "typescript",
+   "html",
+   "css",
+   "unity",
+   "godot",
+   "colour",
+   "color",
+   "font",
+   "pastel",
+   "green palette",
+   "dark mode",
+   "logo"
+  ],
+  "must_have_sections": [
+   "role",
+   "goal",
+   "autonomy",
+   "workflow",
+   "quality_bar",
+   "completion"
+  ]
+ },
+ {
+  "id": "small_fix_stays_small",
+  "text": "rename the variable cnt to count in src/stats.rs",
+  "expect": "result",
+  "must_keep": [
+   "cnt",
+   "count",
+   "src/stats.rs"
+  ],
+  "must_mention": [],
+  "forbidden": [],
+  "forbid_sections": [
+   "workflow",
+   "quality_bar",
+   "autonomy",
+   "goal"
+  ],
+  "max_chars": 700
+ },
+ {
+  "id": "follow_up_no_stack_questions",
+  "text": "add a dark mode toggle to the settings page",
+  "expect": "result",
+  "must_keep": [],
+  "must_mention": [
+   "settings"
+  ],
+  "forbidden": [
+   "which framework",
+   "what framework",
+   "which stack",
+   "what stack",
+   "which technology",
+   "tailwind",
+   "persist",
+   "restart",
+   "public api"
+  ],
+  "context": {
+   "title": "Recipe planner desktop app",
+   "project": "recipes; package.json (react, vite, zustand), src-tauri/Cargo.toml (tauri, serde)",
+   "first_prompt": "build a desktop app to plan weekly meals from my saved recipes",
+   "recent_prompts": [
+    "add a settings page with units (metric or imperial)"
+   ],
+   "last_reply": "The settings page is in src/pages/Settings.tsx and stores its values with zustand."
+  }
+ },
+ {
+  "id": "follow_up_vague_feature",
+  "text": "now make it work offline",
+  "expect": "result",
+  "must_keep": [],
+  "must_mention": [
+   "offline"
+  ],
+  "forbidden": [
+   "vite pwa",
+   "workbox",
+   "public api",
+   "e.g."
+  ],
+  "context": {
+   "title": "Habit tracker web app",
+   "project": "habits; package.json (svelte, vite)",
+   "first_prompt": "build a habit tracker web app just for me with streaks",
+   "recent_prompts": [
+    "store habits in localStorage"
+   ],
+   "last_reply": "Habits are now saved in localStorage under the key habits.v1."
+  }
  }
 ]

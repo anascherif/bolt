@@ -1,4 +1,6 @@
 use crate::contract::Sections;
+use regex::Regex;
+use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -30,6 +32,27 @@ fn push_list(parts: &mut Vec<Part>, tag: &'static str, title: &'static str, item
     if !items.is_empty() {
         parts.push((tag, title, bullets(items)));
     }
+}
+
+static SUGGESTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\s*\((?:e\.g\.|eg\.|for example|such as)[^()]*\)").expect("valid suggestion pattern"));
+
+fn without_suggestion(s: &str) -> String {
+    SUGGESTION.replace_all(s, "").into_owned()
+}
+
+/// The model keeps naming candidate tools and choices in the sections it adds, which steers the
+/// assistant towards choices the person never made. The person's own sections are left alone.
+pub fn strip_suggestions(mut s: Sections) -> Sections {
+    let one = |o: Option<String>| o.map(|t| without_suggestion(&t));
+    let many = |v: Vec<String>| v.iter().map(|t| without_suggestion(t)).collect();
+    s.role = one(s.role);
+    s.goal = one(s.goal);
+    s.autonomy = one(s.autonomy);
+    s.completion = one(s.completion);
+    s.workflow = many(s.workflow);
+    s.quality_bar = many(s.quality_bar);
+    s
 }
 
 // The model's own workflow or finish line already covers what the fixed rules say.
@@ -164,5 +187,19 @@ mod tests {
         let mut only_done = s();
         only_done.completion = Some("D".into());
         assert!(!render(&only_done, OutputFormat::Xml, true).contains("<working_rules>"));
+    }
+
+    #[test]
+    fn suggestions_removed_from_added_sections_only() {
+        let mut x = s();
+        x.autonomy = Some("You decide the caching strategy (e.g., Workbox or a Vite plugin) and the assets.".into());
+        x.workflow = vec!["Create a toggle (for example a switch) bound to the store.".into()];
+        x.quality_bar = vec!["Charts use accessible contrast (such as 4.5:1).".into()];
+        x.requirements = vec!["Support exports (e.g., CSV)".into()];
+        let out = strip_suggestions(x);
+        assert_eq!(out.autonomy.as_deref(), Some("You decide the caching strategy and the assets."));
+        assert_eq!(out.workflow, vec!["Create a toggle bound to the store."]);
+        assert_eq!(out.quality_bar, vec!["Charts use accessible contrast."]);
+        assert_eq!(out.requirements, vec!["Support exports (e.g., CSV)"]);
     }
 }

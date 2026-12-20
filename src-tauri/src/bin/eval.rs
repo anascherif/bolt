@@ -3,6 +3,7 @@ use bolt_lib::backends::openai_compat::{groq, openrouter};
 use bolt_lib::backends::opencode::OpenCodeBackend;
 use bolt_lib::backends::{Backend, BackendError, BackendReply, Chain, EnhanceRequest};
 use bolt_lib::cache::ResultCache;
+use bolt_lib::context::{ConversationContext, Stage};
 use bolt_lib::contract::Answer;
 use bolt_lib::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use bolt_lib::redact::redact;
@@ -22,6 +23,37 @@ struct Case {
     must_mention: Vec<String>,
     #[serde(default)]
     forbidden: Vec<String>,
+    #[serde(default)]
+    context: Option<CaseContext>,
+    #[serde(default)]
+    must_have_sections: Vec<String>,
+    #[serde(default)]
+    forbid_sections: Vec<String>,
+    #[serde(default)]
+    max_chars: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct CaseContext {
+    title: Option<String>,
+    project: Option<String>,
+    first_prompt: Option<String>,
+    #[serde(default)]
+    recent_prompts: Vec<String>,
+    last_reply: Option<String>,
+}
+
+impl CaseContext {
+    fn to_context(&self) -> ConversationContext {
+        ConversationContext {
+            stage: Stage::FollowUp,
+            title: self.title.clone(),
+            project: self.project.clone(),
+            first_prompt: self.first_prompt.clone(),
+            recent_prompts: self.recent_prompts.clone(),
+            last_reply: self.last_reply.clone(),
+        }
+    }
 }
 
 struct Spy {
@@ -108,7 +140,8 @@ fn main() {
         let mut reasons = Vec::new();
         // Groq's free tier allows about 8,000 tokens a minute: on a rate limit, wait out the cooldown once.
         let run = |answers: Vec<Answer>| {
-            let input = EnhanceInput { original: case.text.clone(), answers, context: None };
+            let context = case.context.as_ref().map(CaseContext::to_context);
+            let input = EnhanceInput { original: case.text.clone(), answers, context };
             match tauri::async_runtime::block_on(enhancer.enhance(&input)) {
                 Err(EnhanceError::AllFailed(_)) => {
                     std::thread::sleep(Duration::from_secs(65));
@@ -153,7 +186,8 @@ fn main() {
                         reasons.push(format!("lost {m:?}"));
                     }
                 }
-                let checked = without_ask_first(&text).to_lowercase();
+                // Contrast is a quality standard, not a colour choice.
+                let checked = without_ask_first(&text).to_lowercase().replace("color contrast", "").replace("colour contrast", "").replace("accessible colo", "");
                 for f in &case.forbidden {
                     if checked.contains(&f.to_lowercase()) {
                         reasons.push(format!("invented {f:?}"));
@@ -161,6 +195,19 @@ fn main() {
                 }
                 if !flags.is_empty() {
                     reasons.push(format!("{} flagged quotes", flags.len()));
+                }
+                for s in &case.must_have_sections {
+                    if !text.contains(&format!("<{s}>")) {
+                        reasons.push(format!("no <{s}>"));
+                    }
+                }
+                for s in &case.forbid_sections {
+                    if text.contains(&format!("<{s}>")) {
+                        reasons.push(format!("has <{s}>"));
+                    }
+                }
+                if let Some(max) = case.max_chars.filter(|m| text.chars().count() > *m) {
+                    reasons.push(format!("{} chars, over {max}", text.chars().count()));
                 }
                 backend
             }
@@ -177,14 +224,17 @@ fn main() {
                 String::new()
             }
         };
+        // About 4 characters per token for English: an estimate, not Groq's count.
+        let sent: usize = seen.lock().unwrap().iter().map(|u| u.chars().count() + SYSTEM_PROMPT.chars().count()).sum();
         let ok = reasons.is_empty();
         passed += ok as usize;
         println!(
-            "{:<30} {} {:>5.1}s {:<9} {}",
+            "{:<30} {} {:>5.1}s {:<9} ~{:>5} tok in  {}",
             case.id,
             if ok { "PASS" } else { "FAIL" },
             start.elapsed().as_secs_f32(),
             backend_name,
+            sent / 4,
             reasons.join("; ")
         );
         std::thread::sleep(Duration::from_secs(15));

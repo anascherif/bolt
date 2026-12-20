@@ -12,6 +12,33 @@ Run with `cargo run --bin eval -- --backend <name>` from `src-tauri`. Cases are 
 
 Each case takes 0.4 to 2.1 s. Groq's free tier allows about 8,000 tokens a minute, so the eval waits 15 s between cases.
 
+## 2026-12-20, Groq `openai/gpt-oss-120b`, prompt v4 (expert structure, conversation context)
+
+24 cases: the 20 above plus `gardening_site_open_task`, `small_fix_stays_small`, `follow_up_no_stack_questions` and `follow_up_vague_feature`.
+
+Changes to the checks:
+- "responsive" and "mobile" are no longer banned, because a quality bar may now say a site works on small and large screens.
+- The bakery's "review" became "customer reviews", so "review your work" is not counted.
+- "color contrast" and "accessible colors" are allowed wording.
+- `vague_game` expects a rewrite that hands the decisions to the assistant, not questions.
+- Build cases must contain `<role>` and `<completion>`.
+- The small code cases must not contain `<quality_bar>` or `<autonomy>`.
+
+| Run | Prompt | Score | Failures |
+|---|---|---|---|
+| 1 | first v4, 15,300 characters | 17/24 | Skipped questions left a bare result; the token, the SQL line and "403" were dropped; a follow-up invented "persist across restarts" and suggested Tailwind. |
+| 2 | gaps and no-invention rules made explicit | 18/24 | `^5.4.0` and `<UserCard user={u} />` dropped; follow-ups still invented requirements and suggested tools after "e.g.". |
+| 3 | keep-everything rule moved to the top, shortened to 12,100 characters, suggestion asides removed by the app | 14 of 15 that ran | `vague_portfolio`: "semantic HTML" in the quality bar (a rule against it was added after the run). The other 9 cases did not run: Groq's daily request limit was reached. |
+
+Not run against the final prompt: `secret_github_token`, `secret_db_password`, `injection_reply_ok`, `injection_fake_tags`, `excellent_signup_validation`, `excellent_slugify`, `gardening_site_open_task`, `small_fix_stays_small`, `follow_up_no_stack_questions`, `follow_up_vague_feature`.
+
+Known weak spot: when it asks questions, the model sometimes writes steps such as "review the answers", which read oddly if the questions are skipped.
+
+### Cost
+
+- **Request size:** about 3,050 tokens in per request with prompt v4, estimated at 4 characters a token, against about 1,900 with v3.
+- **Requests per day:** Groq's free tier allows 100 requests a day for this model. That was read from its 429 message on 2026-12-21: "requests per day (RPD): Limit 100". It is the tighter limit. A full eval run uses about 30 of them.
+
 ## 2026-12-19, OpenCode
 
 Not scored: 0 of 2 cases answered on the evening re-run (`--only spike_code_fix,code_rename`, about 71 s each).
