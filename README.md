@@ -13,6 +13,8 @@ The rewrite only reorganises and clarifies what you wrote. It does not add techn
    - The result is editable.
    - Keep (`Ctrl+Enter`) replaces your text. Discard (`Esc`) leaves it as it was, with the cursor at the end. If you switched window or tab in the meantime, Keep puts the result on the clipboard instead of pasting it. After "Send this text?", the result is pasted and also left on the clipboard.
 
+Where the popup appears depends on where you typed. In a chat box (Claude Desktop, claude.ai, any other app) it is a white card attached to the box: above it when there is room, otherwise below, pointing at it, and shorter with its content scrolling when the box leaves little room on either side. When the box cannot be found it opens near the mouse pointer. In Claude Code (Ctrl+G) and for the terminal message it is a dark panel docked along the bottom of the terminal window. It slides in and fades out; with Windows' "Animation effects" turned off it appears and closes without motion. WebView2 reads that setting when Bolt starts, so after changing it, restart Bolt from the tray.
+
 The hotkey does nothing harmful in a terminal (Windows Terminal, cmd, PowerShell and others): it shows a message instead, because the Ctrl+C it would send stops the running program. It cannot recognise the VS Code integrated terminal, so do not press it there.
 
 Backends are tried in this order, moving to the next when one fails or hits its rate limit:

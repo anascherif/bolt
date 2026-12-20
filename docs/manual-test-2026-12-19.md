@@ -61,3 +61,23 @@ Build: release, installed with `Bolt_0.1.0_x64-setup.exe /S`, hotkey Ctrl+Shift+
 - Autostart: pass. Windows started Bolt from the HKCU Run value at 01:06:51, three minutes after logon at 01:03:44. The delay comes from Windows running the machine-wide startup entries first, about 30 s each; Bolt came last in the user list.
 - Hotkey and Keep in a test window: pass. The popup opened 410 ms after the hotkey and Keep pasted the result. The clipboard was restored.
 - The first request after the restart took more than 5 s. A Keep pressed while the popup is still loading does nothing, so nothing was pasted early.
+
+## Popup redesign (2026-12-20)
+
+Installed build from the `popup-redesign` branch, 1920x1080 at 150%, checked while the PC was idle.
+
+- Text box near the top of a test window: the card opened below the box with its pointer. Near the bottom: above. Pass.
+- Claude Desktop, new chat, window maximized: the hotkey opened the card above the box with its pointer. Claude Desktop had been running for a while, so this does not cover the first press after it starts. The card shrank to the room above the box and the prompt scrolled inside it. Discard faded out (still visible 50 ms after Esc, hidden after) and the box was left as it was. Pass.
+- claude.ai `/new` in a new Chrome window: the loading card sat small on the box, then grew upward into the questions card. Pass.
+- Claude Code, Ctrl+G in a scratch folder: dark panel docked along the bottom of the terminal window, full width. Keep wrote the result back into the input. Pass.
+- Windows Terminal, hotkey at a `cmd` prompt: the dark docked message, closed with Esc. Pass.
+- Long prompt (25 lines): the card stayed on screen, opened at its first line, and the highlighting stayed aligned after scrolling to the end. Pass.
+- Windows "Animation effects" off: no slide or fade, frame by frame, after Bolt was restarted. A running Bolt keeps animating until restarted, because WebView2 reads the setting at start. The setting was restored afterwards.
+
+### Found during this run
+
+- The improved prompt opened scrolled to its end. Fixed: it opens at the first line.
+- A tall box on a short screen placed the card partly off screen. Fixed: the card stays on screen.
+- A card that fits neither above nor below the box covered it, with no pointer, in Claude Desktop's centred new-chat box. Fixed: the card goes to the side with more room and shrinks to it (tests `card_shrinks_into_the_roomier_side`, `card_shrinks_below_when_below_has_more_room`, `fit_result_is_in_css_pixels`). It covers the box only when neither side has 260 px.
+- In a shortened card the questions opened scrolled down, hiding the first question. Fixed: they open at the first question.
+- Not fixed, separate bug: a prompt of about 9,000 characters (80 lines) fails on Groq with "max completion tokens reached", because the output limit (1,500 tokens) is too small for inputs near the 12,000-character limit. The error card showed it correctly.
