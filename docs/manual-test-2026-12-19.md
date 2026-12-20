@@ -29,15 +29,15 @@ Build: release, installed with `Bolt_0.1.0_x64-setup.exe /S`, hotkey Ctrl+Shift+
 
 | # | Check | Result |
 |---|---|---|
-| 1 | Claude Desktop: bakery prompt, questions, Keep | not run: the open conversation had an unsent draft, and Keep would have replaced it |
+| 1 | Claude Desktop: bakery prompt, questions, Keep | pass (2026-12-20, in a new chat; the draft conversation was not opened). First press after launch asked "Send this text?" (the Chromium limit below); Cancel, second press: 4 questions. One answered, the result used it and listed the other three under ask_first, with no invented design. Keep pasted with line breaks; nothing was sent, and the box was emptied afterwards |
 | 2 | claude.ai: code-fix prompt gives no questions; Discard leaves the box unchanged | pass (the text is left selected) |
 | 3 | Hotkey twice quickly: one popup, one request | pass (request counter went down by one) |
 | 4 | Image on the clipboard survives an enhancement plus Keep | pass (same size and pixel colour) |
 | 5 | Target window closed before Keep: text on the clipboard | pass |
-| 6 | Invalid Groq key | not run: it needs the real key in Credential Manager replaced. Ran instead: only OpenRouter in `backend_order` with no OpenRouter key; the popup explains the missing key and the text is unchanged |
+| 6 | Invalid Groq key | pass (2026-12-20): the real key was copied to a backup credential, a fake key loaded into a test instance, and the real key put back within seconds (hash checked, then a live Groq call). The popup shows "Every backend failed. Your text was not changed." with Groq's 401 "Invalid API Key" and only a Close button; the text is unchanged. The earlier no-key variant also passes |
 | 7 | App in `disabled_apps`: hotkey does nothing | pass with the test window's exe; no popup, no copy, clipboard unchanged |
 | 8 | French accents, guillemets and Arabic survive Keep | pass |
-| 9 | claude.ai box goes straight to the result; Keep pastes with line breaks | pass. Claude Desktop not run (see 1) |
+| 9 | claude.ai box goes straight to the result; Keep pastes with line breaks | pass, in claude.ai and in Claude Desktop (see 1) |
 | 10 | Page with no text box: "Send this text?"; Cancel sends nothing | pass (request counter unchanged) |
 | 11 | Windows Terminal: popup says Ctrl+G, typed input untouched | pass |
 | 12 | Esc while loading, hotkey in another window: only its own result | pass |
@@ -51,7 +51,10 @@ Build: release, installed with `Bolt_0.1.0_x64-setup.exe /S`, hotkey Ctrl+Shift+
 - A ticket ID such as `AUTH-12345` was dropped by the model and not flagged. Fixed: ticket IDs now count as text that must survive (test `dropped_ticket_id_is_missing`).
 - With no usable backend the popup only said "Every backend failed". Fixed: it now says no backend is ready and where to add a key (test `empty_chain_says_which_step_is_missing`, checked live).
 - Not fixed, known limit: the first hotkey after Chrome starts asks "Send this text?" even in a text box. Chrome turns its accessibility on at the first UI Automation query but reports the window, not the text box, until focus moves. Reproduced with a throwaway Chrome profile; waiting or searching the tree did not help. The extra step is the safe direction.
-- Not fixed, minor: after Discard the original text stays selected, so the next key typed replaces it (Ctrl+Z brings it back).
+- After Discard the original text stayed selected, so the next key typed replaced it. Fixed on 2026-12-20: Discard sends Ctrl+End to the same window when the text came from a text box (tests `discard_clears_the_selection_only_after_copying_from_a_text_box`, `end_key_is_sent_like_a_real_keyboard`; checked live in a test window).
+- With an invalid key the popup showed Groq's raw JSON error. Fixed on 2026-12-20: a 401 now reads "the saved API key was refused. Open the tray menu, choose Set API keys..., and paste a new key." (tests `refused_key_maps_to_key_rejected`, `key_rejected_says_where_to_replace_the_key`; checked live with the same key swap).
+- Discard checked live in Claude Desktop too: text typed after Discard went to the end instead of replacing the prompt.
+- Claude Desktop shares the Chromium first-press limit: the first hotkey after it starts asks "Send this text?".
 
 ## After a restart (2026-12-20)
 
