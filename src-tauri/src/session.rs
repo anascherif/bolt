@@ -43,6 +43,14 @@ impl<T> SessionSlot<T> {
         Some(payload)
     }
 
+    // A Keep from a popup that has since moved on to another session must not paste into it.
+    pub fn begin_keep_for(&mut self, id: u64) -> Option<&T> {
+        if !self.is_current(id) {
+            return None;
+        }
+        self.begin_keep()
+    }
+
     pub fn keep_failed(&mut self) {
         self.keeping = false;
     }
@@ -93,6 +101,16 @@ mod tests {
         slot.begin_keep();
         slot.keep_failed();
         assert_eq!(slot.begin_keep(), Some(&"a"));
+    }
+
+    #[test]
+    fn keep_for_an_old_session_is_refused() {
+        let mut slot = SessionSlot::default();
+        let old = slot.start("a");
+        slot.end();
+        let new = slot.start("b");
+        assert_eq!(slot.begin_keep_for(old), None);
+        assert_eq!(slot.begin_keep_for(new), Some(&"b"));
     }
 
     #[test]

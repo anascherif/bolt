@@ -4,13 +4,15 @@ use crate::backends::{Backend, Chain};
 use crate::cache::{DEFAULT_CAPACITY, ResultCache};
 use crate::capture::{
     CaptureError, Focus, Target, capture, clear_selection, client_rect, focused_element, foreground_hwnd, foreground_target,
-    is_claude_code_prompt_file, is_terminal_host, leave_result_on_clipboard, paste_back, should_clear_selection,
+    is_claude_code_prompt_file, is_terminal_host, leave_result_on_clipboard, paste_back, set_hit_area, should_clear_selection,
 };
 use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use crate::gate::{GateToken, TriggerGate};
-use crate::popup_layout::{Anchor, Placement, Point, Rect, Side, Theme, layout, theme_for};
+use crate::popup_layout::{
+    Anchor, Placement, Point, Rect, Side, Theme, box_or_cursor, hit_area, is_user_move, layout, moved_by_user, theme_for,
+};
 use crate::secrets;
 use crate::session::SessionSlot;
 use serde::Serialize;
@@ -46,11 +48,13 @@ pub struct LayoutState {
     pub theme: Theme,
     pub anchor: Option<Anchor>,
     pub scale: f64,
+    pub placed: Option<Point>,
+    pub dragged: bool,
 }
 
 impl LayoutState {
     pub fn new(theme: Theme) -> Self {
-        Self { theme, anchor: None, scale: 1.0 }
+        Self { theme, anchor: None, scale: 1.0, placed: None, dragged: false }
     }
 }
 
@@ -156,8 +160,11 @@ fn anchor_for(app: &AppHandle, target: &Target, text_box: Option<Rect>) -> (Anch
         Target::Window { hwnd, exe, .. } if is_terminal_host(exe) => docked(client_rect(*hwnd)),
         Target::Window { .. } => match text_box {
             Some(rect) => {
-                let (monitor, scale) = monitor_at(app, centre(rect));
-                (Anchor::TextBox { rect, cursor, monitor }, scale)
+                let (rect_monitor, rect_scale) = monitor_at(app, centre(rect));
+                let (cursor_monitor, cursor_scale) = monitor_at(app, cursor);
+                let anchor = box_or_cursor(rect, rect_monitor, cursor, cursor_monitor);
+                let scale = if matches!(anchor, Anchor::TextBox { .. }) { rect_scale } else { cursor_scale };
+                (anchor, scale)
             }
             None => {
                 let (monitor, scale) = monitor_at(app, cursor);
@@ -170,19 +177,52 @@ fn anchor_for(app: &AppHandle, target: &Target, text_box: Option<Rect>) -> (Anch
 fn set_layout(app: &AppHandle, target: &Target, text_box: Option<Rect>) {
     let (anchor, scale) = anchor_for(app, target, text_box);
     let state = app.state::<AppState>();
-    *state.layout.lock().expect("layout lock") = LayoutState { theme: theme_for(target), anchor: Some(anchor), scale };
+    *state.layout.lock().expect("layout lock") = LayoutState { anchor: Some(anchor), scale, ..LayoutState::new(theme_for(target)) };
+}
+
+pub trait PopupWindow {
+    fn move_to(&self, x: i32, y: i32);
+    fn resize(&self, w: u32, h: u32);
+}
+
+impl PopupWindow for tauri::WebviewWindow {
+    fn move_to(&self, x: i32, y: i32) {
+        let _ = self.set_position(PhysicalPosition::new(x, y));
+    }
+
+    fn resize(&self, w: u32, h: u32) {
+        let _ = self.set_size(PhysicalSize::new(w, h));
+    }
+}
+
+// Sizes are physical pixels of the target monitor: resizing first, on a monitor with another scale, lets the
+// DPI change that follows the move rescale the size. Moving again undoes any position that change suggested.
+pub fn apply_placement(win: &impl PopupWindow, p: &Placement) {
+    win.move_to(p.x, p.y);
+    win.resize(p.w.max(1) as u32, p.h.max(1) as u32);
+    win.move_to(p.x, p.y);
 }
 
 fn place_popup(app: &AppHandle, height_css: f64) -> Option<FitResult> {
     let win = app.get_webview_window("popup")?;
-    let (anchor, scale) = {
-        let state = app.state::<AppState>();
+    let state = app.state::<AppState>();
+    let (anchor, scale, dragged) = {
         let l = state.layout.lock().expect("layout lock");
-        (l.anchor?, l.scale)
+        (l.anchor?, l.scale, l.dragged)
     };
-    let p = layout(&anchor, (height_css * scale).round() as i32, scale);
-    let _ = win.set_size(PhysicalSize::new(p.w.max(1) as u32, p.h.max(1) as u32));
-    let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
+    let window_h = (height_css * scale).round() as i32;
+    let mut p = layout(&anchor, window_h, scale);
+    let mut area = hit_area(&p, &anchor);
+    if dragged && let Ok(pos) = win.outer_position() {
+        let pos = Point { x: pos.x, y: pos.y };
+        p = moved_by_user(&p, window_h, pos, monitor_at(app, pos).0);
+        area = None;
+    }
+    state.layout.lock().expect("layout lock").placed = Some(Point { x: p.x, y: p.y });
+    apply_placement(&win, &p);
+    if let Ok(h) = win.hwnd() {
+        set_hit_area(h.0 as isize, area);
+    }
     Some(fit_result(&p, scale))
 }
 
@@ -212,6 +252,7 @@ pub fn show_error(app: &AppHandle, message: &str) {
         let mut l = state.layout.lock().expect("layout lock");
         l.anchor = Some(anchor);
         l.scale = scale;
+        l.dragged = false;
     }
     show_popup(app);
     emit_state(app, json!({"kind": "error", "message": message}));
@@ -338,8 +379,15 @@ async fn submit_answers(app: AppHandle, state: State<'_, AppState>, answers: Vec
 }
 
 #[tauri::command]
-async fn keep(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
-    let begun = state.session.lock().expect("session lock").begin_keep().map(|s| (s.target.clone(), s.focus));
+async fn keep(app: AppHandle, state: State<'_, AppState>, text: String, session: Option<u64>) -> Result<(), String> {
+    let begun = {
+        let mut slot = state.session.lock().expect("session lock");
+        match session {
+            Some(id) => slot.begin_keep_for(id),
+            None => slot.begin_keep(),
+        }
+        .map(|s| (s.target.clone(), s.focus))
+    };
     let Some((target, focus)) = begun else { return Err("nothing to replace".into()) };
     if let Some(win) = app.get_webview_window("popup") {
         let _ = win.hide();
@@ -374,8 +422,17 @@ fn current_state(state: State<'_, AppState>) -> Option<serde_json::Value> {
 }
 
 #[tauri::command]
-async fn discard(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let pending = state.session.lock().expect("session lock").current().map(|(_, s)| (s.target.clone(), s.focus));
+async fn discard(app: AppHandle, state: State<'_, AppState>, session: Option<u64>) -> Result<(), String> {
+    let pending = {
+        let slot = state.session.lock().expect("session lock");
+        // A close that started before another session began belongs to the old one, which is gone already.
+        if let (Some(asked), Some((id, _))) = (session, slot.current())
+            && asked != id
+        {
+            return Ok(());
+        }
+        slot.current().map(|(_, s)| (s.target.clone(), s.focus))
+    };
     if let Some(win) = app.get_webview_window("popup") {
         let _ = win.hide();
     }
@@ -465,6 +522,16 @@ pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
             {
                 api.prevent_close();
                 close_popup(window.app_handle());
+            }
+            if let WindowEvent::Moved(pos) = event
+                && window.label() == "popup"
+                && let Ok(now) = window.outer_position()
+            {
+                let state = window.app_handle().state::<AppState>();
+                let mut l = state.layout.lock().expect("layout lock");
+                if is_user_move(Point { x: pos.x, y: pos.y }, Point { x: now.x, y: now.y }, l.placed) {
+                    l.dragged = true;
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state, confirm_send, fit_popup])
@@ -559,6 +626,23 @@ pub fn run_edit(path: PathBuf) -> i32 {
 mod tests {
     use super::*;
     use crate::backends::ChainError;
+
+    #[test]
+    fn placement_moves_before_it_resizes_and_moves_again() {
+        struct Log(std::cell::RefCell<Vec<String>>);
+        impl PopupWindow for Log {
+            fn move_to(&self, x: i32, y: i32) {
+                self.0.borrow_mut().push(format!("move {x},{y}"));
+            }
+            fn resize(&self, w: u32, h: u32) {
+                self.0.borrow_mut().push(format!("size {w}x{h}"));
+            }
+        }
+        let log = Log(Default::default());
+        let p = Placement { x: -1500, y: 200, w: 900, h: 600, side: Side::Above, pointer_x: None };
+        apply_placement(&log, &p);
+        assert_eq!(*log.0.borrow(), ["move -1500,200", "size 900x600", "move -1500,200"]);
+    }
 
     #[test]
     fn fit_result_is_in_css_pixels() {

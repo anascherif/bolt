@@ -3,7 +3,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use crate::popup_layout::Rect;
 use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, SetWindowRgn};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     SetClipboardData,
@@ -198,6 +198,14 @@ pub fn wait_for_modifiers_released(is_down: impl Fn(u16) -> bool, timeout: Durat
 fn key_is_down(vk: u16) -> bool {
     // High bit set means the key is down right now.
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+// Limits where a window takes clicks and paints; None restores the whole window. The system owns the region.
+pub fn set_hit_area(h: isize, area: Option<Rect>) {
+    unsafe {
+        let region = area.map(|r| CreateRectRgn(r.x, r.y, r.right(), r.bottom()));
+        SetWindowRgn(hwnd(h), region, true);
+    }
 }
 
 fn hwnd(h: isize) -> HWND {

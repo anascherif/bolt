@@ -117,6 +117,47 @@ fn plausible(rect: Rect, monitor: Rect) -> bool {
         && (rect.h as f64) < monitor.h as f64 * 0.9
 }
 
+// An implausible box says nothing about where the user is looking; the cursor's monitor does.
+pub fn box_or_cursor(rect: Rect, rect_monitor: Rect, cursor: Point, cursor_monitor: Rect) -> Anchor {
+    if plausible(rect, rect_monitor) {
+        Anchor::TextBox { rect, cursor, monitor: rect_monitor }
+    } else {
+        Anchor::Cursor { point: cursor, monitor: cursor_monitor }
+    }
+}
+
+// The transparent margin would otherwise swallow clicks meant for the edge of the box it points at.
+// Window-relative; None means the whole window.
+pub fn hit_area(p: &Placement, anchor: &Anchor) -> Option<Rect> {
+    let Anchor::TextBox { rect, .. } = *anchor else { return None };
+    match p.side {
+        Side::Above if p.y + p.h > rect.y => Some(Rect { x: 0, y: 0, w: p.w, h: rect.y - p.y }),
+        Side::Below if rect.bottom() > p.y => {
+            let top = rect.bottom() - p.y;
+            Some(Rect { x: 0, y: top, w: p.w, h: p.h - top })
+        }
+        _ => None,
+    }
+}
+
+// Move events from our own placement arrive late and can carry an intermediate position (a DPI change
+// mid-move); only a position the window still has, and that is not ours, was set by the user.
+pub fn is_user_move(event: Point, current: Point, placed: Option<Point>) -> bool {
+    event == current && placed != Some(current)
+}
+
+pub fn moved_by_user(p: &Placement, window_h: i32, pos: Point, monitor: Rect) -> Placement {
+    let h = cap_height(window_h, monitor);
+    Placement {
+        x: keep_inside(pos.x, p.w, monitor.x, monitor.right()),
+        y: keep_inside(pos.y, h, monitor.y, monitor.bottom()),
+        w: p.w,
+        h,
+        side: if p.side == Side::Docked { Side::Docked } else { Side::Free },
+        pointer_x: None,
+    }
+}
+
 pub fn layout(anchor: &Anchor, window_h: i32, scale: f64) -> Placement {
     match *anchor {
         Anchor::TextBox { rect, monitor, .. } if plausible(rect, monitor) => {
@@ -300,6 +341,73 @@ mod tests {
         assert!(p.x + p.w - 24 <= 1920 - 8, "{p:?}");
         let ptr = p.pointer_x.expect("pointer");
         assert!(ptr >= 48 && ptr <= p.w - 48, "{p:?}");
+    }
+
+    #[test]
+    fn implausible_box_falls_back_to_the_cursor_monitor() {
+        let right = Rect { x: 1920, y: 0, w: 1920, h: 1040 };
+        let pane = Rect { x: 0, y: 0, w: 1920, h: 1040 };
+        let cursor = Point { x: 2500, y: 400 };
+        assert_eq!(box_or_cursor(pane, MON, cursor, right), Anchor::Cursor { point: cursor, monitor: right });
+    }
+
+    #[test]
+    fn plausible_box_stays_the_anchor() {
+        let rect = Rect { x: 400, y: 700, w: 800, h: 150 };
+        assert_eq!(box_or_cursor(rect, MON, CURSOR, MON), Anchor::TextBox { rect, cursor: CURSOR, monitor: MON });
+    }
+
+    #[test]
+    fn window_above_the_box_stops_clicks_at_the_box_edge() {
+        let rect = Rect { x: 400, y: 700, w: 800, h: 150 };
+        let p = layout(&text_box(rect), 300, 1.0);
+        assert_eq!(p.side, Side::Above);
+        assert!(p.y + p.h > rect.y, "the margin overlaps the box: {p:?}");
+        assert_eq!(hit_area(&p, &text_box(rect)), Some(Rect { x: 0, y: 0, w: p.w, h: rect.y - p.y }));
+    }
+
+    #[test]
+    fn window_below_the_box_starts_clicks_at_the_box_edge() {
+        let rect = Rect { x: 400, y: 100, w: 800, h: 150 };
+        let p = layout(&text_box(rect), 300, 1.0);
+        assert_eq!(p.side, Side::Below);
+        let top = rect.bottom() - p.y;
+        assert_eq!(hit_area(&p, &text_box(rect)), Some(Rect { x: 0, y: top, w: p.w, h: p.h - top }));
+    }
+
+    #[test]
+    fn free_and_docked_windows_take_clicks_everywhere() {
+        let p = layout(&Anchor::Cursor { point: CURSOR, monitor: MON }, 300, 1.0);
+        assert_eq!(hit_area(&p, &Anchor::Cursor { point: CURSOR, monitor: MON }), None);
+    }
+
+    #[test]
+    fn a_move_counts_as_the_users_only_when_it_is_where_the_window_is() {
+        let placed = Point { x: 100, y: 200 };
+        assert!(is_user_move(Point { x: 300, y: 250 }, Point { x: 300, y: 250 }, Some(placed)));
+        assert!(!is_user_move(placed, placed, Some(placed)));
+        assert!(!is_user_move(Point { x: 90, y: 190 }, placed, Some(placed)));
+    }
+
+    #[test]
+    fn a_dragged_card_keeps_its_place_and_points_at_nothing() {
+        let p = layout(&text_box(Rect { x: 400, y: 700, w: 800, h: 150 }), 300, 1.0);
+        let moved = moved_by_user(&p, 400, Point { x: 50, y: 60 }, MON);
+        assert_eq!((moved.x, moved.y, moved.w, moved.h), (50, 60, p.w, 400));
+        assert_eq!((moved.side, moved.pointer_x), (Side::Free, None));
+    }
+
+    #[test]
+    fn a_dragged_card_stays_on_its_monitor() {
+        let p = layout(&Anchor::Cursor { point: CURSOR, monitor: MON }, 300, 1.0);
+        let moved = moved_by_user(&p, 600, Point { x: 1800, y: 900 }, MON);
+        assert_eq!((moved.x + moved.w, moved.y + moved.h), (MON.right(), MON.bottom()));
+    }
+
+    #[test]
+    fn a_dragged_terminal_panel_stays_docked_in_look() {
+        let p = layout(&Anchor::Dock { window: None, monitor: MON }, 300, 1.0);
+        assert_eq!(moved_by_user(&p, 300, Point { x: 10, y: 10 }, MON).side, Side::Docked);
     }
 
     #[test]
