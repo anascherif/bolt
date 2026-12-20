@@ -48,7 +48,7 @@ pub fn is_claude_code_prompt_file(path: &Path) -> bool {
 // Claude Code's "show last response in external editor" puts its last answer above this line.
 const REPLY_MARKER: &str = "# %%% Write your reply below this line %%%";
 
-fn split_reply(contents: &str) -> (&str, &str) {
+pub(crate) fn split_reply(contents: &str) -> (&str, &str) {
     match contents.find(REPLY_MARKER) {
         Some(i) => {
             let after = i + REPLY_MARKER.len();
