@@ -29,7 +29,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             hotkey: "Ctrl+Shift+Space".into(),
-            backend_order: vec![BackendKind::Groq, BackendKind::Opencode, BackendKind::Openrouter],
+            backend_order: vec![BackendKind::Groq, BackendKind::Openrouter],
             opencode_models: vec!["big-pickle".into(), "deepseek-v4.1-flash-free".into()],
             openrouter_models: vec![],
             output_format: OutputFormat::Xml,
@@ -226,6 +226,6 @@ mod tests {
         let c = Config::load_or_create(&path).unwrap();
         assert_eq!(c.hotkey, "Ctrl+Alt+P");
         assert_eq!(c.max_questions, 4);
-        assert_eq!(c.backend_order, vec![BackendKind::Groq, BackendKind::Opencode, BackendKind::Openrouter]);
+        assert_eq!(c.backend_order, vec![BackendKind::Groq, BackendKind::Openrouter]);
     }
 }

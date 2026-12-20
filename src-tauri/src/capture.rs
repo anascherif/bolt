@@ -9,7 +9,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -154,6 +154,7 @@ const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_
 const VK_A: u16 = 0x41;
 const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
+const VK_END: u16 = 0x23;
 
 pub fn wait_for_modifiers_released(is_down: impl Fn(u16) -> bool, timeout: Duration) -> bool {
     let start = Instant::now();
@@ -230,7 +231,20 @@ fn key(vk: u16, up: bool) -> INPUT {
 }
 
 fn send_ctrl(vk: u16) -> Result<(), CaptureError> {
-    let inputs = [key(VK_CONTROL.0, false), key(vk, false), key(vk, true), key(VK_CONTROL.0, true)];
+    send_ctrl_inputs([key(VK_CONTROL.0, false), key(vk, false), key(vk, true), key(VK_CONTROL.0, true)])
+}
+
+// Sent the way a real End key arrives (E0 4F), so apps that read the scan code still see End, not numpad 1.
+fn end_key(up: bool) -> INPUT {
+    let mut input = key(VK_END, up);
+    unsafe {
+        input.Anonymous.ki.wScan = 0x4F;
+        input.Anonymous.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    input
+}
+
+fn send_ctrl_inputs(inputs: [INPUT; 4]) -> Result<(), CaptureError> {
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
         return Err(CaptureError::Os("SendInput was blocked".into()));
@@ -389,6 +403,27 @@ pub fn paste_back(target: &Target, text: &str, leave_on_clipboard: bool) -> Resu
     }
 }
 
+// Capture selected everything with Ctrl+A. Outside a text box there is no caret to move, and Ctrl+End would scroll the page.
+pub fn should_clear_selection(target: &Target, focus: Focus) -> bool {
+    matches!(target, Target::Window { .. }) && focus == Focus::Editable
+}
+
+pub fn clear_selection(target: &Target) -> Result<(), CaptureError> {
+    let Target::Window { hwnd: h, title, .. } = target else { return Ok(()) };
+    if !target_unchanged(title, window_alive(*h), &window_title(hwnd(*h))) {
+        return Err(CaptureError::TargetChanged);
+    }
+    unsafe {
+        let _ = SetForegroundWindow(hwnd(*h));
+    }
+    sleep(Duration::from_millis(80));
+    if unsafe { GetForegroundWindow() }.0 as isize != *h {
+        return Err(CaptureError::TargetChanged);
+    }
+    wait_for_modifiers_released(key_is_down, Duration::from_secs(1));
+    send_ctrl_inputs([key(VK_CONTROL.0, false), end_key(false), end_key(true), key(VK_CONTROL.0, true)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +522,26 @@ mod tests {
         assert!(!leave_result_on_clipboard(Focus::Editable));
         assert!(leave_result_on_clipboard(Focus::NotEditable));
         assert!(leave_result_on_clipboard(Focus::Unknown));
+    }
+
+    #[test]
+    fn discard_clears_the_selection_only_after_copying_from_a_text_box() {
+        let window = Target::Window { hwnd: 1, exe: "Claude.exe".into(), title: "New chat".into() };
+        assert!(should_clear_selection(&window, Focus::Editable));
+        assert!(!should_clear_selection(&window, Focus::NotEditable));
+        assert!(!should_clear_selection(&window, Focus::Unknown));
+        assert!(!should_clear_selection(&Target::File("prompt.md".into()), Focus::Editable));
+    }
+
+    #[test]
+    fn end_key_is_sent_like_a_real_keyboard() {
+        for up in [false, true] {
+            let ki = unsafe { end_key(up).Anonymous.ki };
+            assert_eq!(ki.wVk, VIRTUAL_KEY(VK_END));
+            assert_eq!(ki.wScan, 0x4F);
+            assert!(ki.dwFlags.contains(KEYEVENTF_EXTENDEDKEY));
+            assert_eq!(ki.dwFlags.contains(KEYEVENTF_KEYUP), up);
+        }
     }
 
     #[test]

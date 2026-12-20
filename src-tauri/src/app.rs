@@ -3,8 +3,8 @@ use crate::backends::opencode::OpenCodeBackend;
 use crate::backends::{Backend, Chain};
 use crate::cache::{DEFAULT_CAPACITY, ResultCache};
 use crate::capture::{
-    CaptureError, Focus, Target, capture, focused_element, foreground_target, is_claude_code_prompt_file,
-    leave_result_on_clipboard, paste_back,
+    CaptureError, Focus, Target, capture, clear_selection, focused_element, foreground_target, is_claude_code_prompt_file,
+    leave_result_on_clipboard, paste_back, should_clear_selection,
 };
 use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
@@ -258,8 +258,17 @@ fn current_state(state: State<'_, AppState>) -> Option<serde_json::Value> {
 }
 
 #[tauri::command]
-fn discard(app: AppHandle) {
+async fn discard(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let pending = state.session.lock().expect("session lock").current().map(|(_, s)| (s.target.clone(), s.focus));
+    if let Some(win) = app.get_webview_window("popup") {
+        let _ = win.hide();
+    }
+    // Discard must never fail: if the window changed, the selection is simply left as it is.
+    if let Some((target, _)) = pending.filter(|(t, f)| should_clear_selection(t, *f)) {
+        let _ = tauri::async_runtime::spawn_blocking(move || clear_selection(&target)).await;
+    }
     close_popup(&app);
+    Ok(())
 }
 
 #[tauri::command]

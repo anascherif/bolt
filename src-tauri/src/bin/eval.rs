@@ -81,7 +81,7 @@ fn main() {
     secrets::import_groq_from_env();
     let names: Vec<String> = match &only {
         Some(n) => vec![n.clone()],
-        None => vec!["groq".into(), "opencode".into()],
+        None => vec!["groq".into()],
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
     let backends: Vec<Box<dyn Backend>> = names
