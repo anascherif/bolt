@@ -144,13 +144,25 @@ fn near_box(anchor: Rect, monitor: Rect, window_h: i32, scale: f64) -> Placement
     let h = cap_height(window_h, monitor);
     let card_h = h - 2 * margin;
     let gap = px(GAP, scale);
-    let (side, card_y) = if anchor.y - gap - card_h >= monitor.y + edge {
-        (Side::Above, anchor.y - gap - card_h)
-    } else {
-        (Side::Below, anchor.bottom() + gap)
-    };
+    let (top, bottom) = (monitor.y + edge, monitor.bottom() - edge);
     let x = card_x - margin;
     let w = card_w + 2 * margin;
+    let (side, card_y) = if anchor.y - gap - card_h >= top {
+        (Side::Above, anchor.y - gap - card_h)
+    } else if anchor.bottom() + gap + card_h <= bottom {
+        (Side::Below, anchor.bottom() + gap)
+    } else {
+        // A tall box on a short screen: the card has to cover part of it, so it points at nothing.
+        let card_y = keep_inside(anchor.bottom() + gap, card_h, top, bottom);
+        return Placement {
+            x,
+            y: card_y - margin,
+            w,
+            h,
+            side: Side::Free,
+            pointer_x: None,
+        };
+    };
     let inset = px(POINTER_INSET, scale) + margin;
     let pointer_x = (anchor.center_x() - x).clamp(inset, w - inset);
     Placement {
@@ -274,6 +286,22 @@ mod tests {
         assert!(p.x + p.w - 24 <= 1920 - 8, "{p:?}");
         let ptr = p.pointer_x.expect("pointer");
         assert!(ptr >= 48 && ptr <= p.w - 48, "{p:?}");
+    }
+
+    #[test]
+    fn card_that_fits_neither_side_stays_on_screen() {
+        let p = layout(&text_box(Rect { x: 400, y: 600, w: 800, h: 340 }), 700, 1.0);
+        let (card_top, card_bottom) = (p.y + MARGIN, p.y + p.h - MARGIN);
+        assert!(card_top >= MON.y + EDGE && card_bottom <= MON.bottom() - EDGE, "{p:?}");
+        assert_eq!(p.side, Side::Free);
+        assert_eq!(p.pointer_x, None);
+    }
+
+    #[test]
+    fn card_goes_below_only_when_it_fits_there() {
+        let p = layout(&text_box(Rect { x: 400, y: 300, w: 800, h: 100 }), 500, 1.0);
+        assert_eq!(p.side, Side::Below);
+        assert!(p.y + p.h <= MON.bottom(), "{p:?}");
     }
 
     #[test]
