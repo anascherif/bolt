@@ -81,3 +81,16 @@ Installed build from the `popup-redesign` branch, 1920x1080 at 150%, checked whi
 - A card that fits neither above nor below the box covered it, with no pointer, in Claude Desktop's centred new-chat box. Fixed: the card goes to the side with more room and shrinks to it (tests `card_shrinks_into_the_roomier_side`, `card_shrinks_below_when_below_has_more_room`, `fit_result_is_in_css_pixels`). It covers the box only when neither side has 260 px.
 - In a shortened card the questions opened scrolled down, hiding the first question. Fixed: they open at the first question.
 - Not fixed, separate bug: a prompt of about 9,000 characters (80 lines) fails on Groq with "max completion tokens reached", because the output limit (1,500 tokens) is too small for inputs near the 12,000-character limit. The error card showed it correctly.
+
+## Review fixes (2026-12-20)
+
+Checked live on the installed build, against a test window of our own (BoltTarget), user idle:
+
+- Long prompts: a 9,078-character prompt of 80 distinct lines failed with "max completion tokens reached before generating a valid document" at the old 1,500-token limit. With the limit scaled to the prompt, the same prompt returns a valid result, and so does an 11,942-character one. Groq does not count the requested limit against the 8,000 tokens-per-minute quota: a request asking for 9,000 output tokens was accepted.
+- Clicks near the box: with the card above the box, a click 3 px below the window's clipped edge reaches the target and 3 px above it reaches the popup.
+- Dragging: the card dragged by its header stays where it was dropped when it later refits (705 to 423 px tall at 76,0), and the click clip is removed once it is moved.
+- Discard after these steps closes the popup and leaves the target text unchanged.
+
+Checked in the preview only: Tab order matches the shown order in all four views and both themes; the editor focus ring is 4.7:1 on the editor and 5.0:1 on the card; error and preview text open at the top; each new state reports its height; a short grant holds across states of one session.
+
+Not checked: two monitors with different scaling (no second monitor), and an implausible box rectangle with the cursor on another monitor.

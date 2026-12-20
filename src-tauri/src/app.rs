@@ -529,8 +529,12 @@ pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
             {
                 let state = window.app_handle().state::<AppState>();
                 let mut l = state.layout.lock().expect("layout lock");
-                if is_user_move(Point { x: pos.x, y: pos.y }, Point { x: now.x, y: now.y }, l.placed) {
+                if is_user_move(Point { x: pos.x, y: pos.y }, Point { x: now.x, y: now.y }, l.placed) && !l.dragged {
                     l.dragged = true;
+                    // Away from the box, the clip would only cut the shadow and keep clicks off that strip.
+                    if let Ok(h) = window.hwnd() {
+                        set_hit_area(h.0 as isize, None);
+                    }
                 }
             }
         })
