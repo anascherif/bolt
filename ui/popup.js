@@ -260,8 +260,6 @@ function renderResult(r) {
   out.value = r.text;
   paintHighlight();
   sizeEditor();
-  out.scrollTop = 0;
-  hl.scrollTop = 0;
   document.querySelector(".changes-box").scrollTop = 0;
 }
 
@@ -304,8 +302,11 @@ function focusView() {
   else if (view === "confirm") $("send").focus();
   else if (view === "error") $("close").focus();
   else if (view === "result") {
-    out.focus();
+    // Setting the value put the caret at the end and scrolled there; the caret moves back, but the scroll does not.
+    out.focus({ preventScroll: true });
     out.setSelectionRange(0, 0);
+    out.scrollTop = 0;
+    hl.scrollTop = 0;
   }
 }
 
