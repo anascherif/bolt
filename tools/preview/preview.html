@@ -94,11 +94,20 @@ Make a website for my bakery.
     css.rel = "stylesheet";
     css.href = `../../ui/popup.css${bust}`;
     document.head.prepend(css);
-    const html = await (await fetch(`../../ui/index.html${bust}`, { cache: "no-store" })).text();
+    const page = new URLSearchParams(location.search).get("page") === "keys" ? "keys" : "index";
+    const html = await (await fetch(`../../ui/${page}.html${bust}`, { cache: "no-store" })).text();
     const doc = new DOMParser().parseFromString(html, "text/html");
     document.body.className = doc.body.className;
     for (const node of [...doc.body.children]) {
       if (node.tagName !== "SCRIPT") document.body.append(document.adoptNode(node));
+    }
+    if (page === "keys") {
+      for (const style of doc.head.querySelectorAll("style")) document.head.append(document.adoptNode(style));
+      const inline = document.createElement("script");
+      inline.textContent = doc.body.querySelector("script").textContent;
+      document.body.append(inline);
+      window.pvReady = true;
+      return;
     }
     for (const src of ["../../ui/format.js", "../../ui/popup.js"]) {
       await new Promise((done) => {
