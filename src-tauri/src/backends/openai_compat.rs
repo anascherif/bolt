@@ -114,6 +114,9 @@ impl Backend for OpenAiCompat {
             let secs = header_u32(&headers, "retry-after").map(|s| Duration::from_secs(s as u64));
             return Err(BackendError::RateLimited { retry_after: secs.unwrap_or(DEFAULT_RETRY_AFTER) });
         }
+        if status.as_u16() == 401 {
+            return Err(BackendError::KeyRejected);
+        }
         if status.is_server_error() {
             return Err(BackendError::Unavailable(format!("server error {status}")));
         }
@@ -184,6 +187,22 @@ mod tests {
             .await;
         let err = groq("k".into(), Some(server.uri())).complete(&req(false)).await.unwrap_err();
         assert!(matches!(err, BackendError::RateLimited { retry_after } if retry_after == Duration::from_secs(120)));
+    }
+
+    #[tokio::test]
+    async fn refused_key_maps_to_key_rejected() {
+        let server = MockServer::start().await;
+        let body = json!({"error": {"message": "Invalid API Key", "type": "invalid_request_error", "code": "invalid_api_key"}});
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(401).set_body_json(body)).mount(&server).await;
+        let err = groq("k".into(), Some(server.uri())).complete(&req(false)).await.unwrap_err();
+        assert!(matches!(err, BackendError::KeyRejected), "{err:?}");
+    }
+
+    #[test]
+    fn key_rejected_says_where_to_replace_the_key() {
+        let msg = BackendError::KeyRejected.to_string();
+        assert!(msg.contains("Set API keys"), "{msg}");
+        assert!(!msg.contains('{'), "{msg}");
     }
 
     #[tokio::test]

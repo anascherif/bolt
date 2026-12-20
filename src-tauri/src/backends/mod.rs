@@ -36,6 +36,8 @@ pub enum BackendError {
     Unavailable(String),
     #[error("http {0}: {1}")]
     Http(u16, String),
+    #[error("the saved API key was refused. Open the tray menu, choose Set API keys..., and paste a new key.")]
+    KeyRejected,
 }
 
 #[async_trait::async_trait]
