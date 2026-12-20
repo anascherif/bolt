@@ -150,7 +150,7 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
         let captured = tauri::async_runtime::spawn_blocking(move || {
             let focus = match t {
                 Target::File(_) => Focus::Editable,
-                Target::Window { .. } => focused_element(),
+                Target::Window { .. } => focused_element().0,
             };
             capture(&t).map(|text| (text, focus))
         })

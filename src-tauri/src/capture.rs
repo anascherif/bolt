@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND};
+use crate::popup_layout::Rect;
+use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     SetClipboardData,
@@ -13,7 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+    GetClientRect, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
 };
 use windows::core::PWSTR;
 
@@ -131,23 +133,47 @@ pub fn classify_focus(control_type: Option<i32>, value_read_only: Option<bool>) 
 }
 
 // Ctrl+A outside a text box selects the whole page, so the hotkey must know what has focus before copying.
-pub fn focused_element() -> Focus {
+pub fn focused_element() -> (Focus, Option<Rect>) {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(uia) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else {
-            return Focus::Unknown;
+            return (Focus::Unknown, None);
         };
-        let Ok(element) = uia.GetFocusedElement() else { return Focus::Unknown };
+        let Ok(element) = uia.GetFocusedElement() else { return (Focus::Unknown, None) };
         let control_type = element.CurrentControlType().ok().map(|c| c.0);
         let read_only = element
             .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             .ok()
             .and_then(|v| v.CurrentIsReadOnly().ok())
             .map(|b| b.as_bool());
-        classify_focus(control_type, read_only)
+        let rect = element.CurrentBoundingRectangle().ok().and_then(rect_from_uia);
+        (classify_focus(control_type, read_only), rect)
     }
+}
+
+fn rect_from_uia(r: RECT) -> Option<Rect> {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    (w > 0 && h > 0).then_some(Rect { x: r.left, y: r.top, w, h })
+}
+
+pub fn client_rect(h: isize) -> Option<Rect> {
+    if !window_alive(h) {
+        return None;
+    }
+    let mut r = RECT::default();
+    let mut origin = POINT::default();
+    unsafe {
+        GetClientRect(hwnd(h), &mut r).ok()?;
+        ClientToScreen(hwnd(h), &mut origin).ok().ok()?;
+    }
+    rect_from_uia(RECT { left: origin.x, top: origin.y, right: origin.x + r.right, bottom: origin.y + r.bottom })
+}
+
+pub fn foreground_hwnd() -> Option<isize> {
+    let h = unsafe { GetForegroundWindow() };
+    (!h.0.is_null()).then_some(h.0 as isize)
 }
 
 const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
@@ -446,6 +472,23 @@ mod tests {
             |_| start.elapsed() < Duration::from_millis(30),
             Duration::from_millis(500)
         ));
+    }
+
+    #[test]
+    fn bogus_handle_has_no_client_rect() {
+        assert_eq!(client_rect(0x7fff_fff0), None);
+    }
+
+    #[test]
+    fn uia_rect_converts() {
+        let r = windows::Win32::Foundation::RECT { left: 10, top: 20, right: 110, bottom: 70 };
+        assert_eq!(rect_from_uia(r), Some(Rect { x: 10, y: 20, w: 100, h: 50 }));
+    }
+
+    #[test]
+    fn inverted_uia_rect_is_none() {
+        let r = windows::Win32::Foundation::RECT { left: 110, top: 20, right: 10, bottom: 70 };
+        assert_eq!(rect_from_uia(r), None);
     }
 
     #[test]
