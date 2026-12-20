@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_OUTPUT_TOKENS: u32 = 1500;
+const BASE_OUTPUT_TOKENS: u32 = 1500;
+const MAX_OUTPUT_TOKENS: u32 = 16_384;
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 enum Flavor {
@@ -64,6 +65,7 @@ impl OpenAiCompat {
         if req.repair {
             messages.push(json!({"role": "user", "content": REPAIR_MESSAGE}));
         }
+        let budget = output_budget(&req.user);
         match &self.flavor {
             Flavor::Groq => json!({
                 "model": "openai/gpt-oss-120b",
@@ -71,7 +73,7 @@ impl OpenAiCompat {
                 "response_format": {"type": "json_object"},
                 "temperature": 0.2,
                 "reasoning_effort": "low",
-                "max_completion_tokens": MAX_OUTPUT_TOKENS,
+                "max_completion_tokens": budget,
             }),
             Flavor::OpenRouter { models } => json!({
                 "model": models[0],
@@ -79,10 +81,18 @@ impl OpenAiCompat {
                 "messages": messages,
                 "response_format": {"type": "json_object"},
                 "temperature": 0.2,
-                "max_tokens": MAX_OUTPUT_TOKENS,
+                "max_tokens": budget,
             }),
         }
     }
+}
+
+// The reply repeats the whole rewritten prompt, and gpt-oss counts its reasoning against the same limit:
+// a 9,078-character prompt measured 2,586 completion tokens. One token per character leaves room for
+// scripts that need more tokens per character; Groq charges used tokens, not the limit.
+fn output_budget(user: &str) -> u32 {
+    let chars = u32::try_from(user.chars().count()).unwrap_or(u32::MAX);
+    BASE_OUTPUT_TOKENS.saturating_add(chars).min(MAX_OUTPUT_TOKENS)
 }
 
 fn header_u32(h: &reqwest::header::HeaderMap, name: &str) -> Option<u32> {
@@ -154,6 +164,26 @@ mod tests {
 
     fn ok_body() -> serde_json::Value {
         json!({"model": "openai/gpt-oss-120b", "choices": [{"message": {"content": "{}"}}]})
+    }
+
+    #[test]
+    fn output_budget_grows_with_the_prompt() {
+        assert_eq!(output_budget(&"a".repeat(9000)), 10_500);
+        assert_eq!(output_budget("short"), 1505);
+        assert_eq!(output_budget(&"é".repeat(100_000)), 16_384);
+    }
+
+    #[tokio::test]
+    async fn long_prompt_asks_for_a_larger_output_limit() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"max_completion_tokens": 10_500 + 27})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body()))
+            .mount(&server)
+            .await;
+        let b = groq("k".into(), Some(server.uri()));
+        let r = EnhanceRequest { system: Arc::from("SYSTEM"), user: format!("<user_prompt>{}</user_prompt>", "a".repeat(9000)), repair: false };
+        assert!(b.complete(&r).await.is_ok());
     }
 
     #[tokio::test]
