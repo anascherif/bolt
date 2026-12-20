@@ -6,6 +6,7 @@ pub mod config;
 pub mod contract;
 pub mod enhance;
 pub mod gate;
+pub mod popup_layout;
 pub mod redact;
 pub mod render;
 pub mod secrets;
