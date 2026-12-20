@@ -69,11 +69,12 @@ function capCard() {
   document.documentElement.style.setProperty("--card-max", `${cap}px`);
 }
 
-function applyFit(r) {
+function applyFit(r, asked) {
   if (!r) return;
   setSide(r.side);
-  if (r.height != null && r.height !== granted) {
-    granted = r.height;
+  const cap = r.height == null ? Infinity : grantCap(asked, r.height, granted);
+  if (cap !== granted) {
+    granted = cap;
     capCard();
   }
   if (r.pointer_x != null) document.documentElement.style.setProperty("--pointer-x", `${r.pointer_x}px`);
@@ -88,7 +89,7 @@ async function fit(cardHeight) {
   if (height === reported) return;
   reported = height;
   try {
-    applyFit(await invoke("fit_popup", { height }));
+    applyFit(await invoke("fit_popup", { height }), height);
   } catch (_) {
     reported = 0;
   }
@@ -171,8 +172,13 @@ function open() {
   body.classList.add("opening");
 }
 
+// Once Esc or Keep has started closing, no key or button may act on the session, least of all send its text.
+function closing() {
+  return closeTimer !== 0 || body.classList.contains("closed");
+}
+
 function closeThen(command) {
-  if (closeTimer || body.classList.contains("closed")) return;
+  if (closing()) return;
   body.classList.add("closing");
   closeTimer = setTimeout(() => {
     closeTimer = 0;
@@ -339,7 +345,7 @@ async function send(skipAll) {
 }
 
 async function keep() {
-  if (closeTimer) return;
+  if (closing()) return;
   body.classList.add("closed");
   try {
     await invoke("keep", { text: out.value });
@@ -350,17 +356,18 @@ async function keep() {
 
 const discard = () => closeThen("discard");
 
-$("skip").addEventListener("click", () => send(true));
-$("continue").addEventListener("click", () => send(false));
+$("skip").addEventListener("click", () => closing() || send(true));
+$("continue").addEventListener("click", () => closing() || send(false));
 $("qform").addEventListener("submit", (e) => {
   e.preventDefault();
-  send(false);
+  if (!closing()) send(false);
 });
 $("keep").addEventListener("click", keep);
 $("discard").addEventListener("click", discard);
 $("close").addEventListener("click", discard);
 $("cancel").addEventListener("click", discard);
 $("send").addEventListener("click", () => {
+  if (closing()) return;
   changeView(() => show("loading", "Improving your prompt"));
   invoke("confirm_send").catch((e) => render({ kind: "error", message: String(e), theme, session: lastSession }));
 });
@@ -382,6 +389,10 @@ window.addEventListener("resize", () => {
 new ResizeObserver(queueFit).observe(card);
 
 document.addEventListener("keydown", (e) => {
+  if (closing()) {
+    if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) e.preventDefault();
+    return;
+  }
   if (e.key === "Escape") {
     e.preventDefault();
     discard();

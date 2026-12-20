@@ -1,7 +1,19 @@
 const assert = require("node:assert/strict");
-const { tagRanges, diffSymbol, pillTone } = require("../../ui/format.js");
+const { tagRanges, diffSymbol, pillTone, grantCap } = require("../../ui/format.js");
 
 const tests = {
+  "a full grant leaves the card free to grow"() {
+    assert.equal(grantCap(400, 400, Infinity), Infinity);
+  },
+  "a short grant caps the card"() {
+    assert.equal(grantCap(553, 360, Infinity), 360);
+  },
+  "a card resting at its cap keeps the cap"() {
+    assert.equal(grantCap(360, 360, 360), 360);
+  },
+  "a card that shrank below its cap is freed"() {
+    assert.equal(grantCap(300, 300, 360), Infinity);
+  },
   "tag ranges cover open and close tags"() {
     assert.deepEqual(tagRanges("<task>\nX\n</task>"), [
       { start: 0, end: 6, kind: "tag" },

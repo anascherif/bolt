@@ -33,4 +33,11 @@ function pillTone(kind) {
   return PILL_TONES[kind] || "muted";
 }
 
-if (typeof module !== "undefined") module.exports = { tagRanges, diffSymbol, pillTone };
+// Rust grants exactly what was asked unless the box leaves less room, so only a short grant caps the card.
+// A capped card asks for exactly its cap and gets it; only asking for less shows it no longer needs one.
+function grantCap(asked, got, current) {
+  if (got < asked - 0.5) return got;
+  return asked < current - 0.5 ? Infinity : current;
+}
+
+if (typeof module !== "undefined") module.exports = { tagRanges, diffSymbol, pillTone, grantCap };
