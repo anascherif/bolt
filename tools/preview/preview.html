@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bolt popup preview</title>
+<style>
+  .pv-bar { position: fixed; top: 6px; right: 6px; z-index: 9; display: flex; flex-wrap: wrap; gap: 4px; max-width: 420px; font: 12px system-ui; }
+  .pv-bar button { padding: 3px 7px; border-radius: 4px; font: 12px system-ui; background: #ddd; color: #111; }
+  .pv-shot .pv-bar { display: none; }
+  html { background: #e9e7e2; }
+  html.pv-dark { background: #0c0d0f; }
+</style>
+</head>
+<body>
+<script>
+  // Serve the repo root over http: index.html is fetched, and file:// blocks fetch.
+  window.__pv = { calls: [], listeners: [], fit: { side: "free", pointer_x: null }, lastHeight: 0 };
+  window.__TAURI__ = {
+    core: {
+      invoke: async (cmd, args) => {
+        __pv.calls.push([cmd, args]);
+        console.log("invoke", cmd, JSON.stringify(args ?? {}));
+        if (cmd === "fit_popup") {
+          __pv.lastHeight = args.height;
+          return __pv.fit;
+        }
+        return null;
+      },
+    },
+    event: { listen: async (_name, cb) => { __pv.listeners.push(cb); } },
+  };
+
+  const PROMPT = `<task>
+Make a website for my bakery.
+</task>
+<requirements>
+- Show the menu and opening hours.
+</requirements>
+<ask_first>
+- Which pages should the site include?
+- Do you want online ordering?
+</ask_first>
+<working_rules>
+- Ask me before assuming anything not stated here.
+</working_rules>`;
+
+  const STATES = {
+    loading: { kind: "loading" },
+    questions: {
+      kind: "questions",
+      questions: [
+        { id: "pages", text: "Which pages should the site include?", why: "Decides the structure of the whole site." },
+        { id: "menu", text: "Should the menu show prices?", why: null },
+        { id: "order", text: "Do you want online ordering?", why: "Ordering needs a payment provider." },
+      ],
+    },
+    result: {
+      kind: "result",
+      text: PROMPT,
+      changes: [
+        { kind: "structure", summary: "Organised into sections", source_quote: null },
+        { kind: "from_answer", summary: "From your answer: menu and opening hours", source_quote: "menu" },
+        { kind: "dropped", summary: "Left out: AUTH-12345", source_quote: "ticket AUTH-12345" },
+        { kind: "scaffolding", summary: "Ask before assuming", source_quote: null },
+        { kind: "scaffolding", summary: "Verify before done", source_quote: null },
+        { kind: "typo", summary: "Fixed two spellings", source_quote: null },
+      ],
+      flags: [{ change_index: 2, reason: "dropped" }],
+      backend: "groq",
+      model: "openai/gpt-oss-120b",
+      from_cache: false,
+      quota: { remaining: 80, limit: 100 },
+    },
+    confirm: {
+      kind: "confirm",
+      preview: "Sure. Tell me what you'd like to build and I'll help you plan it.\nmake a website for my bakery\nShare  Copy  Retry",
+      chars: 1840,
+    },
+    error: { kind: "error", message: "groq: the saved API key was refused. Open the tray menu, choose Set API keys..., and paste a new key." },
+  };
+
+  let session = 0;
+  window.pv = (kind, theme = "light", side = theme === "terminal" ? "docked" : "above", sameSession = false) => {
+    if (!sameSession) session += 1;
+    __pv.fit = { side, pointer_x: side === "above" || side === "below" ? 220 : null };
+    document.documentElement.classList.toggle("pv-dark", theme === "terminal");
+    const payload = { ...STATES[kind], theme, session };
+    for (const cb of __pv.listeners) cb({ payload });
+  };
+
+  (async () => {
+    const bust = `?v=${Date.now()}`;
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = `../../ui/popup.css${bust}`;
+    document.head.prepend(css);
+    const html = await (await fetch(`../../ui/index.html${bust}`, { cache: "no-store" })).text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    document.body.className = doc.body.className;
+    for (const node of [...doc.body.children]) {
+      if (node.tagName !== "SCRIPT") document.body.append(document.adoptNode(node));
+    }
+    for (const src of ["../../ui/format.js", "../../ui/popup.js"]) {
+      await new Promise((done) => {
+        const s = document.createElement("script");
+        s.src = src + bust;
+        s.onload = done;
+        document.body.append(s);
+      });
+    }
+    const bar = document.createElement("div");
+    bar.className = "pv-bar";
+    for (const theme of ["light", "terminal"]) {
+      for (const kind of Object.keys(STATES)) {
+        const b = document.createElement("button");
+        b.textContent = `${kind} ${theme}`;
+        b.onclick = () => pv(kind, theme);
+        bar.append(b);
+      }
+    }
+    document.body.append(bar);
+    if (location.hash === "#shot") document.documentElement.classList.add("pv-shot");
+    window.pvReady = true;
+  })();
+</script>
+</body>
+</html>

@@ -6,59 +6,74 @@
 <title>Bolt</title>
 <link rel="stylesheet" href="popup.css">
 </head>
-<body>
-<header data-tauri-drag-region>
-  <span class="mark" aria-hidden="true"></span>
-  <h1 data-tauri-drag-region id="title">Improving your prompt</h1>
-</header>
+<body class="popup theme-light side-free closed">
+<div id="stage">
+  <div class="card">
+    <div class="sweep" aria-hidden="true"></div>
+    <header data-tauri-drag-region>
+      <span class="wordmark" data-tauri-drag-region>bolt<span class="cursor" aria-hidden="true"></span></span>
+      <span class="sep" aria-hidden="true">──</span>
+      <span class="spin" aria-hidden="true"></span>
+      <h1 data-tauri-drag-region id="title">Improving your prompt</h1>
+      <span id="count" class="count"></span>
+    </header>
 
-<main>
-  <section id="loading" class="view" aria-live="polite">
-    <div class="progress" role="progressbar" aria-label="Working"><span></span></div>
-    <p class="quiet">Reading your text and rewriting it. Nothing is replaced until you press Keep.</p>
-  </section>
+    <main>
+      <section id="loading" class="view" aria-live="polite">
+        <p class="rewriting">rewriting<span class="cursor" aria-hidden="true"></span></p>
+        <p class="working">Working...</p>
+        <p class="quiet">Reading your text and rewriting it. Nothing is replaced until you press Keep.</p>
+      </section>
 
-  <section id="questions" class="view" hidden>
-    <p class="lead">A few answers would change what gets built. Skip any you want the assistant to ask about instead.</p>
-    <form id="qform"></form>
-    <footer class="actions">
-      <button type="button" id="skip" class="plain">Skip all</button>
-      <button type="button" id="continue" class="primary">Continue <kbd>Ctrl+Enter</kbd></button>
-    </footer>
-  </section>
+      <section id="questions" class="view" hidden>
+        <p class="lead">A few answers would change what gets built. Skip any you want the assistant to ask about instead.</p>
+        <form id="qform"></form>
+        <footer class="actions">
+          <span class="meta"></span>
+          <button type="button" id="skip" class="plain">Skip all</button>
+          <button type="button" id="continue" class="primary">Continue <kbd>Ctrl+Enter</kbd></button>
+        </footer>
+      </section>
 
-  <section id="result" class="view" hidden>
-    <details id="changes-box" open>
-      <summary id="changes-title">What changed</summary>
-      <ol id="changes" class="notes"></ol>
-    </details>
-    <label for="output" class="sr-only">Improved prompt, editable</label>
-    <textarea id="output" spellcheck="false"></textarea>
-    <footer class="actions">
-      <span id="meta" class="meta"></span>
-      <button type="button" id="discard" class="plain">Discard <kbd>Esc</kbd></button>
-      <button type="button" id="keep" class="primary">Keep <kbd>Ctrl+Enter</kbd></button>
-    </footer>
-  </section>
+      <section id="result" class="view" hidden>
+        <div class="changes-box">
+          <ol id="flags" class="flags"></ol>
+          <ol id="changes" class="changes"></ol>
+        </div>
+        <label for="output" class="sr-only">Improved prompt, editable</label>
+        <div class="editor">
+          <pre id="output-hl" aria-hidden="true"></pre>
+          <textarea id="output" spellcheck="false"></textarea>
+        </div>
+        <footer class="actions">
+          <span id="meta" class="meta"></span>
+          <button type="button" id="discard" class="plain">Discard <kbd>Esc</kbd></button>
+          <button type="button" id="keep" class="primary">Keep <kbd>Ctrl+Enter</kbd></button>
+        </footer>
+      </section>
 
-  <section id="confirm" class="view" hidden>
-    <p class="lead">The cursor was not in a text box, so this may be more than your prompt. Nothing has been sent yet.</p>
-    <pre id="confirm-preview" class="preview"></pre>
-    <footer class="actions">
-      <span id="confirm-meta" class="meta"></span>
-      <button type="button" id="cancel" class="plain">Cancel <kbd>Esc</kbd></button>
-      <button type="button" id="send" class="primary">Send to improve <kbd>Ctrl+Enter</kbd></button>
-    </footer>
-  </section>
+      <section id="confirm" class="view" hidden>
+        <p class="lead">The cursor was not in a text box, so this may be more than your prompt. Nothing has been sent yet.</p>
+        <pre id="confirm-preview" class="inset"></pre>
+        <footer class="actions">
+          <span id="confirm-meta" class="meta"></span>
+          <button type="button" id="cancel" class="plain">Cancel <kbd>Esc</kbd></button>
+          <button type="button" id="send" class="primary">Send to improve <kbd>Ctrl+Enter</kbd></button>
+        </footer>
+      </section>
 
-  <section id="error" class="view" hidden role="alert">
-    <p id="error-text" class="error-text"></p>
-    <footer class="actions">
-      <span class="meta"></span>
-      <button type="button" id="close" class="primary">Close <kbd>Esc</kbd></button>
-    </footer>
-  </section>
-</main>
+      <section id="error" class="view" hidden role="alert">
+        <p id="error-text" class="inset error-text"></p>
+        <footer class="actions">
+          <span class="meta"></span>
+          <button type="button" id="close" class="primary">Close <kbd>Esc</kbd></button>
+        </footer>
+      </section>
+    </main>
+  </div>
+  <i class="pointer" aria-hidden="true"></i>
+</div>
+<script src="format.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>
