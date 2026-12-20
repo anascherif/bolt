@@ -17,7 +17,9 @@
         "skipTaskbar": true,
         "width": 560,
         "height": 520,
-        "resizable": true
+        "resizable": false,
+        "transparent": true,
+        "shadow": false
       }
     ],
     "security": {

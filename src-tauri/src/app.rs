@@ -3,21 +3,23 @@ use crate::backends::opencode::OpenCodeBackend;
 use crate::backends::{Backend, Chain};
 use crate::cache::{DEFAULT_CAPACITY, ResultCache};
 use crate::capture::{
-    CaptureError, Focus, Target, capture, clear_selection, focused_element, foreground_target, is_claude_code_prompt_file,
-    leave_result_on_clipboard, paste_back, should_clear_selection,
+    CaptureError, Focus, Target, capture, clear_selection, client_rect, focused_element, foreground_hwnd, foreground_target,
+    is_claude_code_prompt_file, is_terminal_host, leave_result_on_clipboard, paste_back, should_clear_selection,
 };
 use crate::config::{BackendKind, Config, config_dir};
 use crate::contract::Answer;
 use crate::enhance::{EnhanceError, EnhanceInput, EnhanceOutcome, Enhancer, SYSTEM_PROMPT};
 use crate::gate::{GateToken, TriggerGate};
+use crate::popup_layout::{Anchor, Point, Rect, Side, Theme, layout, theme_for};
 use crate::secrets;
 use crate::session::SessionSlot;
+use serde::Serialize;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -36,7 +38,30 @@ pub struct AppState {
     pub config: Config,
     pub exit_on_close: bool,
     pub last_state: Mutex<Option<serde_json::Value>>,
+    pub layout: Mutex<LayoutState>,
+    pub edit_terminal: Option<isize>,
 }
+
+pub struct LayoutState {
+    pub theme: Theme,
+    pub anchor: Option<Anchor>,
+    pub scale: f64,
+}
+
+impl LayoutState {
+    pub fn new(theme: Theme) -> Self {
+        Self { theme, anchor: None, scale: 1.0 }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct FitResult {
+    pub side: Side,
+    pub pointer_x: Option<f64>,
+}
+
+// Height of the loading card, margins included, in CSS px: the page reports the real height once it renders.
+const LOADING_H: f64 = 150.0;
 
 pub fn load_config() -> (Config, Option<String>) {
     crate::config::migrate_legacy_config_dir();
@@ -69,8 +94,20 @@ pub fn build_enhancer(config: &Config) -> Enhancer {
     Enhancer::new(Chain::new(backends), cache, config.clone())
 }
 
+pub fn decorate(mut payload: serde_json::Value, theme: Theme, session: Option<u64>) -> serde_json::Value {
+    if let Some(fields) = payload.as_object_mut() {
+        fields.insert("theme".into(), json!(theme));
+        fields.insert("session".into(), json!(session));
+    }
+    payload
+}
+
 fn emit_state(app: &AppHandle, payload: serde_json::Value) {
-    *app.state::<AppState>().last_state.lock().expect("state lock") = Some(payload.clone());
+    let state = app.state::<AppState>();
+    let theme = state.layout.lock().expect("layout lock").theme;
+    let session = state.session.lock().expect("session lock").current().map(|(id, _)| id);
+    let payload = decorate(payload, theme, session);
+    *state.last_state.lock().expect("state lock") = Some(payload.clone());
     let _ = app.emit_to("popup", "popup-state", payload);
 }
 
@@ -81,25 +118,96 @@ fn emit_for(app: &AppHandle, session_id: u64, payload: serde_json::Value) {
     }
 }
 
-fn show_popup_near_cursor(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("popup") else { return };
-    if let Ok(cursor) = app.cursor_position() {
-        let size = win.outer_size().unwrap_or_default();
-        let (mut x, mut y) = (cursor.x as i32 + 12, cursor.y as i32 + 12);
-        if let Ok(Some(m)) = app.monitor_from_point(cursor.x, cursor.y) {
-            let (mx, my) = (m.position().x, m.position().y);
-            let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-            x = x.min(mx + mw - size.width as i32 - 8).max(mx + 8);
-            y = y.min(my + mh - size.height as i32 - 8).max(my + 8);
+fn cursor_point(app: &AppHandle) -> Point {
+    app.cursor_position().map(|c| Point { x: c.x as i32, y: c.y as i32 }).unwrap_or(Point { x: 0, y: 0 })
+}
+
+// Work area and scale of the monitor under a point, so the card never lands under the taskbar.
+fn monitor_at(app: &AppHandle, p: Point) -> (Rect, f64) {
+    let monitor = app.monitor_from_point(p.x as f64, p.y as f64).ok().flatten().or_else(|| app.primary_monitor().ok().flatten());
+    match monitor {
+        Some(m) => {
+            let area = m.work_area();
+            let rect = Rect { x: area.position.x, y: area.position.y, w: area.size.width as i32, h: area.size.height as i32 };
+            (rect, m.scale_factor())
         }
-        let _ = win.set_position(PhysicalPosition::new(x, y));
+        None => (Rect { x: 0, y: 0, w: 1920, h: 1080 }, 1.0),
     }
+}
+
+fn centre(r: Rect) -> Point {
+    Point { x: r.center_x(), y: r.y + r.h / 2 }
+}
+
+fn anchor_for(app: &AppHandle, target: &Target, text_box: Option<Rect>) -> (Anchor, f64) {
+    let cursor = cursor_point(app);
+    let docked = |window: Option<Rect>| {
+        let (monitor, scale) = monitor_at(app, window.map(centre).unwrap_or(cursor));
+        (Anchor::Dock { window, monitor }, scale)
+    };
+    match target {
+        Target::File(_) => docked(app.state::<AppState>().edit_terminal.and_then(client_rect)),
+        Target::Window { hwnd, exe, .. } if is_terminal_host(exe) => docked(client_rect(*hwnd)),
+        Target::Window { .. } => match text_box {
+            Some(rect) => {
+                let (monitor, scale) = monitor_at(app, centre(rect));
+                (Anchor::TextBox { rect, cursor, monitor }, scale)
+            }
+            None => {
+                let (monitor, scale) = monitor_at(app, cursor);
+                (Anchor::Cursor { point: cursor, monitor }, scale)
+            }
+        },
+    }
+}
+
+fn set_layout(app: &AppHandle, target: &Target, text_box: Option<Rect>) {
+    let (anchor, scale) = anchor_for(app, target, text_box);
+    let state = app.state::<AppState>();
+    *state.layout.lock().expect("layout lock") = LayoutState { theme: theme_for(target), anchor: Some(anchor), scale };
+}
+
+fn place_popup(app: &AppHandle, height_css: f64) -> Option<FitResult> {
+    let win = app.get_webview_window("popup")?;
+    let (anchor, scale) = {
+        let state = app.state::<AppState>();
+        let l = state.layout.lock().expect("layout lock");
+        (l.anchor?, l.scale)
+    };
+    let p = layout(&anchor, (height_css * scale).round() as i32, scale);
+    let _ = win.set_size(PhysicalSize::new(p.w.max(1) as u32, p.h.max(1) as u32));
+    let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
+    Some(FitResult { side: p.side, pointer_x: p.pointer_x.map(|x| x as f64 / scale) })
+}
+
+fn show_popup(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("popup") else { return };
+    place_popup(app, LOADING_H);
     let _ = win.show();
     let _ = win.set_focus();
 }
 
+#[tauri::command]
+fn fit_popup(app: AppHandle, height: f64) -> Result<FitResult, String> {
+    place_popup(&app, height).ok_or_else(|| "the popup has no anchor".to_string())
+}
+
 pub fn show_error(app: &AppHandle, message: &str) {
-    show_popup_near_cursor(app);
+    let state = app.state::<AppState>();
+    let unplaced = state.layout.lock().expect("layout lock").anchor.is_none();
+    if unplaced {
+        let (anchor, scale) = if state.edit_terminal.is_some() {
+            anchor_for(app, &Target::File(PathBuf::new()), None)
+        } else {
+            let cursor = cursor_point(app);
+            let (monitor, scale) = monitor_at(app, cursor);
+            (Anchor::Cursor { point: cursor, monitor }, scale)
+        };
+        let mut l = state.layout.lock().expect("layout lock");
+        l.anchor = Some(anchor);
+        l.scale = scale;
+    }
+    show_popup(app);
     emit_state(app, json!({"kind": "error", "message": message}));
 }
 
@@ -148,20 +256,22 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
     tauri::async_runtime::spawn(async move {
         let t = target.clone();
         let captured = tauri::async_runtime::spawn_blocking(move || {
-            let focus = match t {
-                Target::File(_) => Focus::Editable,
-                Target::Window { .. } => focused_element().0,
+            let (focus, text_box) = match t {
+                Target::File(_) => (Focus::Editable, None),
+                Target::Window { .. } => focused_element(),
             };
-            capture(&t).map(|text| (text, focus))
+            (capture(&t).map(|text| (text, focus)), text_box)
         })
         .await
-        .unwrap_or_else(|e| Err(CaptureError::Os(e.to_string())));
+        .unwrap_or_else(|e| (Err(CaptureError::Os(e.to_string())), None));
+        let (captured, text_box) = captured;
+        set_layout(&app, &target, text_box);
         let state = app.state::<AppState>();
         match captured {
             Ok((text, focus)) => {
                 let session = Session { target, original: Some(text.clone()), focus, _token: token };
                 let id = state.session.lock().expect("session lock").start(session);
-                show_popup_near_cursor(&app);
+                show_popup(&app);
                 if focus == Focus::Editable {
                     run_enhance(app.clone(), id, text, vec![]).await;
                 } else {
@@ -351,7 +461,7 @@ pub fn base_builder(state: AppState) -> tauri::Builder<tauri::Wry> {
                 close_popup(window.app_handle());
             }
         })
-        .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state, confirm_send])
+        .invoke_handler(tauri::generate_handler![submit_answers, keep, discard, save_keys, current_state, confirm_send, fit_popup])
 }
 
 pub fn run_tray() {
@@ -366,6 +476,8 @@ pub fn run_tray() {
         config: config.clone(),
         exit_on_close: false,
         last_state: Mutex::new(None),
+        layout: Mutex::new(LayoutState::new(Theme::Light)),
+        edit_terminal: None,
     };
     let hotkey = config.hotkey.clone();
     base_builder(state)
@@ -409,6 +521,8 @@ pub fn run_edit(path: PathBuf) -> i32 {
             .map(|s| s.code().unwrap_or(1))
             .unwrap_or(1);
     }
+    // Claude Code's terminal is still in front here: no window of ours exists yet.
+    let edit_terminal = foreground_hwnd();
     secrets::import_groq_from_env();
     let state = AppState {
         enhancer: RwLock::new(Arc::new(build_enhancer(&config))),
@@ -416,6 +530,8 @@ pub fn run_edit(path: PathBuf) -> i32 {
         config,
         exit_on_close: true,
         last_state: Mutex::new(None),
+        layout: Mutex::new(LayoutState::new(Theme::Terminal)),
+        edit_terminal,
     };
     base_builder(state)
         .setup(move |app| {
@@ -437,6 +553,18 @@ pub fn run_edit(path: PathBuf) -> i32 {
 mod tests {
     use super::*;
     use crate::backends::ChainError;
+
+    #[test]
+    fn decorate_adds_theme_and_session() {
+        let v = decorate(json!({"kind": "loading"}), Theme::Terminal, Some(7));
+        assert_eq!(v, json!({"kind": "loading", "theme": "terminal", "session": 7}));
+    }
+
+    #[test]
+    fn decorate_keeps_other_fields() {
+        let v = decorate(json!({"kind": "error", "message": "m"}), Theme::Light, None);
+        assert_eq!(v, json!({"kind": "error", "message": "m", "theme": "light", "session": null}));
+    }
 
     #[test]
     fn empty_chain_says_which_step_is_missing() {
