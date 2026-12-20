@@ -306,7 +306,11 @@ function render(state) {
 }
 
 function focusView() {
-  if (view === "questions") $("q0")?.focus();
+  if (view === "questions") {
+    // Focus scrolls the field into view while the card is still short, hiding the question above it.
+    $("q0")?.focus({ preventScroll: true });
+    $("qform").scrollTop = 0;
+  }
   else if (view === "confirm") $("send").focus();
   else if (view === "error") $("close").focus();
   else if (view === "result") {
