@@ -1,6 +1,7 @@
 use crate::backends::{Chain, ChainError, Quota};
 use crate::cache::{ResultCache, cache_key};
 use crate::config::Config;
+use crate::context::{ConversationContext, Stage};
 use crate::contract::{Answer, Change, ChangeKind, EnhanceResponse, Flag, Question, Status, missing_verbatim, verify_sources};
 use crate::redact::{Redacted, redact};
 use crate::render::{WORKING_RULES, adds_working_rules, render};
@@ -15,6 +16,7 @@ pub const MAX_INPUT_CHARS: usize = 12_000;
 pub struct EnhanceInput {
     pub original: String,
     pub answers: Vec<Answer>,
+    pub context: Option<ConversationContext>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,6 +33,7 @@ pub enum EnhanceOutcome {
         model: String,
         from_cache: bool,
         quota: Option<Quota>,
+        context_label: Option<String>,
     },
 }
 
@@ -44,6 +47,14 @@ pub enum EnhanceError {
     AllFailed(#[from] ChainError),
 }
 
+struct Done {
+    backend: String,
+    model: String,
+    quota: Option<Quota>,
+    from_cache: bool,
+    context_label: Option<String>,
+}
+
 pub struct Enhancer {
     chain: Chain,
     cache: Mutex<ResultCache>,
@@ -51,8 +62,12 @@ pub struct Enhancer {
     system: Arc<str>,
 }
 
-fn user_message(prompt: &str, answers: &[Answer], ask_questions: bool) -> String {
+fn user_message(prompt: &str, context: Option<&str>, answers: &[Answer], ask_questions: bool) -> String {
     let mut msg = format!("<user_prompt>{prompt}</user_prompt>");
+    if let Some(block) = context {
+        msg.push('\n');
+        msg.push_str(block);
+    }
     let answered: Vec<_> = answers.iter().filter_map(|a| a.text.as_ref().map(|t| (a, t))).collect();
     if !answered.is_empty() {
         msg.push_str("\n<answers>\n");
@@ -94,7 +109,10 @@ impl Enhancer {
             .iter()
             .map(|a| Answer { text: a.text.as_ref().map(|t| redacted.redact_more(t)), ..a.clone() })
             .collect();
-        let message = user_message(&prompt, &answers, self.config.ask_questions);
+        let context = input.context.as_ref().filter(|c| !c.is_empty());
+        let block = context.map(|c| redacted.redact_more(&c.to_block()));
+        let follow_up = context.is_some_and(|c| c.stage == Stage::FollowUp);
+        let message = user_message(&prompt, block.as_deref(), &answers, self.config.ask_questions);
         let key = cache_key(&message, &answers, &self.config.fingerprint(), PROMPT_VERSION);
 
         let cached = self.cache.lock().expect("cache lock").get(&key);
@@ -111,33 +129,38 @@ impl Enhancer {
             && !response.questions.is_empty()
             && input.answers.is_empty()
             && self.config.ask_questions;
-        if wants_questions {
+        // Mid-conversation the answers are usually in the conversation already; the assistant can ask if not.
+        if wants_questions && follow_up {
+            for q in response.questions.drain(..) {
+                if !response.sections.ask_first.contains(&q.text) {
+                    response.sections.ask_first.push(q.text);
+                }
+            }
+        } else if wants_questions {
             return Ok(EnhanceOutcome::Questions { questions: response.questions });
         }
         if !from_cache {
             self.cache.lock().expect("cache lock").put(key, response.clone());
         }
-        Ok(self.finish(response, &redacted, &prompt, &answers, backend, model, quota, from_cache))
+        let done = Done { backend, model, quota, from_cache, context_label: context.map(ConversationContext::label) };
+        Ok(self.finish(response, &redacted, &prompt, block.as_deref(), &answers, done))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn finish(
         &self,
         mut response: EnhanceResponse,
         redacted: &Redacted,
         prompt: &str,
+        context: Option<&str>,
         answers: &[Answer],
-        backend: String,
-        model: String,
-        quota: Option<Quota>,
-        from_cache: bool,
+        done: Done,
     ) -> EnhanceOutcome {
         for a in answers.iter().filter(|a| a.text.is_none()) {
             if !response.sections.ask_first.contains(&a.question) {
                 response.sections.ask_first.push(a.question.clone());
             }
         }
-        let mut flags = verify_sources(&response, prompt, answers);
+        let mut flags = verify_sources(&response, prompt, answers, context);
         let rendered = render(&response.sections, self.config.output_format, self.config.working_rules);
         let mut changes: Vec<Change> = response.changes.iter().map(|c| restore_change(redacted, c)).collect();
         for token in missing_verbatim(prompt, &rendered) {
@@ -157,7 +180,8 @@ impl Enhancer {
                 source_quote: None,
             }));
         }
-        EnhanceOutcome::Result { text, changes, flags, backend, model, from_cache, quota }
+        let Done { backend, model, quota, from_cache, context_label } = done;
+        EnhanceOutcome::Result { text, changes, flags, backend, model, from_cache, quota, context_label }
     }
 }
 
@@ -165,6 +189,7 @@ impl Enhancer {
 mod tests {
     use super::*;
     use crate::backends::testing::FakeBackend;
+    use crate::context::{ConversationContext, Stage};
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -191,7 +216,7 @@ mod tests {
     }
 
     fn input(text: &str) -> EnhanceInput {
-        EnhanceInput { original: text.into(), answers: vec![] }
+        EnhanceInput { original: text.into(), answers: vec![], context: None }
     }
 
     fn no_rules() -> Config {
@@ -257,6 +282,7 @@ mod tests {
         let inp = EnhanceInput {
             original: "build a site".into(),
             answers: vec![Answer { question_id: "q1".into(), question: "Purpose?".into(), text: Some("Take orders".into()) }],
+            context: None,
         };
         assert!(matches!(e.enhance(&inp).await.unwrap(), EnhanceOutcome::Result { .. }));
     }
@@ -268,6 +294,7 @@ mod tests {
         let inp = EnhanceInput {
             original: "build a site".into(),
             answers: vec![Answer { question_id: "q1".into(), question: "Where should it run?".into(), text: None }],
+            context: None,
         };
         let EnhanceOutcome::Result { text, .. } = e.enhance(&inp).await.unwrap() else { panic!() };
         assert!(text.contains("Before you start, ask me about:\n- Where should it run?"));
@@ -308,6 +335,7 @@ mod tests {
         let inp = EnhanceInput {
             original: "build a site".into(),
             answers: vec![Answer { question_id: "q1".into(), question: "Purpose?".into(), text: Some("Take orders".into()) }],
+            context: None,
         };
         e.enhance(&inp).await.unwrap();
         let sent = fake.requests.lock().unwrap()[0].user.clone();
@@ -365,5 +393,97 @@ mod tests {
         let EnhanceOutcome::Result { text, changes, .. } = e.enhance(&input("x")).await.unwrap() else { panic!() };
         assert!(!text.contains("<working_rules>"));
         assert_eq!(changes.iter().filter(|c| c.kind == ChangeKind::Scaffolding).count(), 0);
+    }
+
+    fn follow_up(prompt: &str, first: &str) -> EnhanceInput {
+        EnhanceInput {
+            original: prompt.into(),
+            answers: vec![],
+            context: Some(ConversationContext {
+                stage: Stage::FollowUp,
+                title: Some("Habit tracker".into()),
+                first_prompt: Some(first.into()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn context_block_sent_after_prompt() {
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "t", json!([])))]));
+        let e = enhancer("ctx-sent", &fake, no_rules());
+        e.enhance(&follow_up("add streaks", "build a habit tracker in rust")).await.unwrap();
+        let sent = fake.requests.lock().unwrap()[0].user.clone();
+        assert!(sent.starts_with("<user_prompt>add streaks</user_prompt>\n<conversation stage=\"follow_up\">"), "{sent}");
+        assert!(sent.contains("<first_prompt>build a habit tracker in rust</first_prompt>"));
+    }
+
+    #[tokio::test]
+    async fn no_context_means_no_block() {
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "t", json!([])))]));
+        let e = enhancer("ctx-none", &fake, no_rules());
+        e.enhance(&input("add streaks")).await.unwrap();
+        assert!(!fake.requests.lock().unwrap()[0].user.contains("<conversation"));
+    }
+
+    #[tokio::test]
+    async fn secret_in_context_redacted_and_restored() {
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "Use [[SECRET_1]] again", json!([])))]));
+        let e = enhancer("ctx-secret", &fake, no_rules());
+        let out = e.enhance(&follow_up("use the same key", "my key is sk-or-v1-abc123def456ghi789jkl")).await.unwrap();
+        let sent = fake.requests.lock().unwrap()[0].user.clone();
+        assert!(!sent.contains("sk-or-v1"), "{sent}");
+        let EnhanceOutcome::Result { text, .. } = out else { panic!() };
+        assert!(text.contains("sk-or-v1-abc123def456ghi789jkl"));
+    }
+
+    #[tokio::test]
+    async fn cache_key_differs_with_context() {
+        let fake = Arc::new(FakeBackend::new(
+            "f",
+            vec![Ok(reply("enhanced", 0, "t", json!([]))), Ok(reply("enhanced", 0, "t", json!([])))],
+        ));
+        let e = enhancer("ctx-cache", &fake, no_rules());
+        e.enhance(&input("add streaks")).await.unwrap();
+        e.enhance(&follow_up("add streaks", "build a habit tracker")).await.unwrap();
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn from_context_quote_checked_against_context() {
+        let changes = json!([
+            {"kind": "from_context", "summary": "Rust project", "source_quote": "habit tracker in rust"},
+            {"kind": "from_context", "summary": "Invented", "source_quote": "a Django backend"}
+        ]);
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("enhanced", 0, "t", changes))]));
+        let e = enhancer("ctx-verify", &fake, no_rules());
+        let EnhanceOutcome::Result { flags, .. } =
+            e.enhance(&follow_up("add streaks", "build a habit tracker in rust")).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].change_index, 1);
+        assert_eq!(flags[0].reason, "not in the conversation");
+    }
+
+    #[tokio::test]
+    async fn context_label_in_result() {
+        let ok = || Ok(reply("enhanced", 0, "t", json!([])));
+        let fake = Arc::new(FakeBackend::new("f", vec![ok(), ok()]));
+        let e = enhancer("ctx-label", &fake, no_rules());
+        let EnhanceOutcome::Result { context_label, .. } = e.enhance(&follow_up("x", "y")).await.unwrap() else { panic!() };
+        assert_eq!(context_label.as_deref(), Some("Habit tracker"));
+        let EnhanceOutcome::Result { context_label, .. } = e.enhance(&input("z")).await.unwrap() else { panic!() };
+        assert_eq!(context_label, None);
+    }
+
+    #[tokio::test]
+    async fn follow_up_questions_become_ask_first() {
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(reply("needs_answers", 2, "Add streaks.", json!([])))]));
+        let e = enhancer("ctx-ask", &fake, no_rules());
+        let out = e.enhance(&follow_up("add streaks", "build a habit tracker")).await.unwrap();
+        let EnhanceOutcome::Result { text, .. } = out else { panic!("a follow-up must not stop on questions") };
+        assert!(text.contains("- Question 0?\n- Question 1?"), "{text}");
     }
 }

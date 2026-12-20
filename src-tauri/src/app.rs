@@ -289,7 +289,7 @@ pub async fn run_enhance(app: AppHandle, session_id: u64, original: String, answ
     let state = app.state::<AppState>();
     let enhancer = state.enhancer.read().expect("enhancer lock").clone();
     emit_for(&app, session_id, json!({"kind": "loading"}));
-    match enhancer.enhance(&EnhanceInput { original, answers }).await {
+    match enhancer.enhance(&EnhanceInput { original, answers, context: None }).await {
         Ok(outcome) => {
             update_tray(&app, &outcome);
             emit_for(&app, session_id, serde_json::to_value(&outcome).unwrap_or_default());

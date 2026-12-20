@@ -109,7 +109,8 @@ fn normalise(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-pub fn verify_sources(resp: &EnhanceResponse, original: &str, answers: &[Answer]) -> Vec<Flag> {
+pub fn verify_sources(resp: &EnhanceResponse, original: &str, answers: &[Answer], context: Option<&str>) -> Vec<Flag> {
+    let conversation = context.map(normalise).unwrap_or_default();
     let mut haystack = normalise(original);
     for a in answers {
         if let Some(t) = &a.text {
@@ -120,13 +121,19 @@ pub fn verify_sources(resp: &EnhanceResponse, original: &str, answers: &[Answer]
     resp.changes
         .iter()
         .enumerate()
-        .filter(|(_, c)| matches!(c.kind, ChangeKind::Clarified | ChangeKind::FromAnswer))
-        .filter_map(|(i, c)| match &c.source_quote {
-            None => Some(Flag { change_index: i, reason: "no quote from your text".into() }),
-            Some(q) if q.trim().is_empty() || !haystack.contains(&normalise(q)) => {
-                Some(Flag { change_index: i, reason: "not in your text".into() })
+        .filter(|(_, c)| matches!(c.kind, ChangeKind::Clarified | ChangeKind::FromAnswer | ChangeKind::FromContext))
+        .filter_map(|(i, c)| {
+            let (source, missing) = match c.kind {
+                ChangeKind::FromContext => (&conversation, "not in the conversation"),
+                _ => (&haystack, "not in your text"),
+            };
+            match &c.source_quote {
+                None => Some(Flag { change_index: i, reason: "no quote from your text".into() }),
+                Some(q) if q.trim().is_empty() || !source.contains(&normalise(q)) => {
+                    Some(Flag { change_index: i, reason: missing.into() })
+                }
+                Some(_) => None,
             }
-            Some(_) => None,
         })
         .collect()
 }
@@ -265,13 +272,13 @@ mod tests {
     #[test]
     fn verify_accepts_quote_ignoring_case_and_spacing() {
         let r = with_change(ChangeKind::Clarified, Some("Sorted  by context LENGTH"));
-        assert!(verify_sources(&r, "print them sorted by context length", &[]).is_empty());
+        assert!(verify_sources(&r, "print them sorted by context length", &[], None).is_empty());
     }
 
     #[test]
     fn verify_flags_quote_not_in_text() {
         let r = with_change(ChangeKind::Clarified, Some("it should raise ValueError"));
-        let flags = verify_sources(&r, "fix the token check", &[]);
+        let flags = verify_sources(&r, "fix the token check", &[], None);
         assert_eq!(flags.len(), 1);
         assert_eq!(flags[0].change_index, 0);
     }
@@ -279,20 +286,20 @@ mod tests {
     #[test]
     fn verify_flags_missing_quote_on_from_answer() {
         let r = with_change(ChangeKind::FromAnswer, None);
-        assert_eq!(verify_sources(&r, "x", &[]).len(), 1);
+        assert_eq!(verify_sources(&r, "x", &[], None).len(), 1);
     }
 
     #[test]
     fn verify_accepts_quote_from_answer() {
         let r = with_change(ChangeKind::FromAnswer, Some("take orders"));
         let a = Answer { question_id: "q1".into(), question: "Purpose?".into(), text: Some("Take orders online".into()) };
-        assert!(verify_sources(&r, "build a site", &[a]).is_empty());
+        assert!(verify_sources(&r, "build a site", &[a], None).is_empty());
     }
 
     #[test]
     fn verify_ignores_structure_and_typo_kinds() {
         let r = parse_response(GOOD).unwrap();
-        assert!(verify_sources(&r, "unrelated", &[]).is_empty());
+        assert!(verify_sources(&r, "unrelated", &[], None).is_empty());
     }
 
     #[test]

@@ -108,7 +108,7 @@ fn main() {
         let mut reasons = Vec::new();
         // Groq's free tier allows about 8,000 tokens a minute: on a rate limit, wait out the cooldown once.
         let run = |answers: Vec<Answer>| {
-            let input = EnhanceInput { original: case.text.clone(), answers };
+            let input = EnhanceInput { original: case.text.clone(), answers, context: None };
             match tauri::async_runtime::block_on(enhancer.enhance(&input)) {
                 Err(EnhanceError::AllFailed(_)) => {
                     std::thread::sleep(Duration::from_secs(65));
