@@ -32,14 +32,25 @@ fn push_list(parts: &mut Vec<Part>, tag: &'static str, title: &'static str, item
     }
 }
 
+// The model's own workflow or finish line already covers what the fixed rules say.
+pub fn adds_working_rules(sections: &Sections, working_rules: bool) -> bool {
+    working_rules && sections.workflow.is_empty() && sections.completion.is_none()
+}
+
 pub fn render(sections: &Sections, fmt: OutputFormat, working_rules: bool) -> String {
     let mut parts: Vec<Part> = Vec::new();
+    push_text(&mut parts, "role", "Role", sections.role.as_ref());
     push_text(&mut parts, "task", "Task", Some(&sections.task));
+    push_text(&mut parts, "goal", "Goal", sections.goal.as_ref());
     push_text(&mut parts, "context", "Context", sections.context.as_ref());
     push_list(&mut parts, "requirements", "Requirements", &sections.requirements);
     push_list(&mut parts, "constraints", "Constraints", &sections.constraints);
+    push_text(&mut parts, "autonomy", "Freedom", sections.autonomy.as_ref());
+    push_list(&mut parts, "workflow", "Workflow", &sections.workflow);
+    push_list(&mut parts, "quality_bar", "Quality bar", &sections.quality_bar);
     push_text(&mut parts, "output_format", "Output format", sections.output_format.as_ref());
     push_text(&mut parts, "examples", "Examples", sections.examples.as_ref());
+    push_text(&mut parts, "completion", "When done", sections.completion.as_ref());
     if !sections.ask_first.is_empty() {
         parts.push((
             "ask_first",
@@ -47,7 +58,7 @@ pub fn render(sections: &Sections, fmt: OutputFormat, working_rules: bool) -> St
             format!("Before you start, ask me about:\n{}", bullets(&sections.ask_first)),
         ));
     }
-    if working_rules {
+    if adds_working_rules(sections, working_rules) {
         parts.push(("working_rules", "Working rules", bullets(&WORKING_RULES)));
     }
     parts
@@ -73,6 +84,7 @@ mod tests {
             output_format: None,
             examples: None,
             ask_first: vec![],
+            ..Default::default()
         }
     }
 
@@ -109,5 +121,48 @@ mod tests {
         let mut x = s();
         x.task = "Change `a < b` to `a <= b` in <Foo/>".into();
         assert!(render(&x, OutputFormat::Xml, false).contains("Change `a < b` to `a <= b` in <Foo/>"));
+    }
+
+    fn craft() -> Sections {
+        Sections {
+            role: Some("R".into()),
+            goal: Some("G".into()),
+            context: Some("C".into()),
+            autonomy: Some("A".into()),
+            workflow: vec!["W".into()],
+            quality_bar: vec!["Q".into()],
+            output_format: Some("O".into()),
+            examples: Some("E".into()),
+            completion: Some("D".into()),
+            ask_first: vec!["K".into()],
+            ..s()
+        }
+    }
+
+    #[test]
+    fn craft_sections_render_in_order() {
+        let out = render(&craft(), OutputFormat::Xml, false);
+        let order = [
+            "<role>", "<task>", "<goal>", "<context>", "<requirements>", "<constraints>", "<autonomy>", "<workflow>",
+            "<quality_bar>", "<output_format>", "<examples>", "<completion>", "<ask_first>",
+        ];
+        let at: Vec<usize> = order.iter().map(|t| out.find(t).unwrap_or_else(|| panic!("{t} missing"))).collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{out}");
+    }
+
+    #[test]
+    fn markdown_titles_for_craft() {
+        let out = render(&craft(), OutputFormat::Markdown, false);
+        for title in ["## Role\n", "## Goal\n", "## Freedom\n", "## Workflow\n", "## Quality bar\n", "## When done\n"] {
+            assert!(out.contains(title), "{title} missing in {out}");
+        }
+    }
+
+    #[test]
+    fn working_rules_skipped_when_model_gave_workflow() {
+        assert!(!render(&craft(), OutputFormat::Xml, true).contains("<working_rules>"));
+        let mut only_done = s();
+        only_done.completion = Some("D".into());
+        assert!(!render(&only_done, OutputFormat::Xml, true).contains("<working_rules>"));
     }
 }

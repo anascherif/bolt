@@ -17,9 +17,13 @@ pub struct Question {
     pub why: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sections {
+    #[serde(default)]
+    pub role: Option<String>,
     pub task: String,
+    #[serde(default)]
+    pub goal: Option<String>,
     pub context: Option<String>,
     #[serde(default)]
     pub requirements: Vec<String>,
@@ -27,6 +31,14 @@ pub struct Sections {
     pub constraints: Vec<String>,
     pub output_format: Option<String>,
     pub examples: Option<String>,
+    #[serde(default)]
+    pub autonomy: Option<String>,
+    #[serde(default)]
+    pub workflow: Vec<String>,
+    #[serde(default)]
+    pub quality_bar: Vec<String>,
+    #[serde(default)]
+    pub completion: Option<String>,
     #[serde(default)]
     pub ask_first: Vec<String>,
 }
@@ -37,6 +49,7 @@ pub enum ChangeKind {
     Structure,
     Clarified,
     FromAnswer,
+    FromContext,
     Scaffolding,
     Typo,
     Removed,
@@ -280,5 +293,19 @@ mod tests {
     fn verify_ignores_structure_and_typo_kinds() {
         let r = parse_response(GOOD).unwrap();
         assert!(verify_sources(&r, "unrelated", &[]).is_empty());
+    }
+
+    #[test]
+    fn old_reply_without_craft_fields_parses() {
+        let raw = r#"{"status":"enhanced","questions":[],"sections":{"task":"t","context":null,"requirements":[],"constraints":[],"output_format":null,"examples":null,"ask_first":[]},"changes":[]}"#;
+        let r = parse_response(raw).unwrap();
+        assert_eq!(r.sections.role, None);
+        assert!(r.sections.workflow.is_empty());
+    }
+
+    #[test]
+    fn from_context_kind_parses() {
+        let raw = r#"{"status":"enhanced","sections":{"task":"t"},"changes":[{"kind":"from_context","summary":"s","source_quote":"q"}]}"#;
+        assert_eq!(parse_response(raw).unwrap().changes[0].kind, ChangeKind::FromContext);
     }
 }

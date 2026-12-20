@@ -3,7 +3,7 @@ use crate::cache::{ResultCache, cache_key};
 use crate::config::Config;
 use crate::contract::{Answer, Change, ChangeKind, EnhanceResponse, Flag, Question, Status, missing_verbatim, verify_sources};
 use crate::redact::{Redacted, redact};
-use crate::render::{WORKING_RULES, render};
+use crate::render::{WORKING_RULES, adds_working_rules, render};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -150,7 +150,7 @@ impl Enhancer {
             });
         }
         let text = redacted.restore(&rendered);
-        if self.config.working_rules {
+        if adds_working_rules(&response.sections, self.config.working_rules) {
             changes.extend(WORKING_RULES.iter().map(|rule| Change {
                 kind: ChangeKind::Scaffolding,
                 summary: format!("Added: {rule}"),
@@ -350,5 +350,20 @@ mod tests {
         let e = enhancer("crlf", &fake, no_rules());
         let EnhanceOutcome::Result { text, .. } = e.enhance(&input("line one\r\nline two")).await.unwrap() else { panic!() };
         assert!(text.contains("line one\r\nline two"));
+    }
+
+    #[tokio::test]
+    async fn working_rules_not_listed_when_model_gave_workflow() {
+        let body = json!({
+            "status": "enhanced",
+            "sections": {"task": "t", "workflow": ["Inspect the project first."], "completion": "Summarise what you built."},
+            "changes": []
+        })
+        .to_string();
+        let fake = Arc::new(FakeBackend::new("f", vec![Ok(body)]));
+        let e = enhancer("rules-model", &fake, Config::default());
+        let EnhanceOutcome::Result { text, changes, .. } = e.enhance(&input("x")).await.unwrap() else { panic!() };
+        assert!(!text.contains("<working_rules>"));
+        assert_eq!(changes.iter().filter(|c| c.kind == ChangeKind::Scaffolding).count(), 0);
     }
 }
