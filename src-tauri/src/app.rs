@@ -34,6 +34,7 @@ pub struct Session {
     pub original: Option<String>,
     pub focus: Focus,
     pub context: Option<ConversationContext>,
+    pub answers: Vec<Answer>,
     _token: GateToken<'static>,
 }
 
@@ -64,7 +65,7 @@ pub fn history_entry(target: &Target, text: &str, at: u64) -> Option<Entry> {
     }
 }
 
-async fn context_for(app: &AppHandle, target: &Target) -> Option<ConversationContext> {
+async fn context_for(app: &AppHandle, target: &Target, text: &str) -> Option<ConversationContext> {
     let state = app.state::<AppState>();
     if !state.config.use_context {
         return None;
@@ -75,7 +76,7 @@ async fn context_for(app: &AppHandle, target: &Target) -> Option<ConversationCon
             tauri::async_runtime::spawn_blocking(move || for_claude_code(&path)).await.ok().flatten()
         }
         Target::Window { exe, title, .. } => {
-            state.history.lock().expect("history lock").context_for(exe, title, now_secs())
+            state.history.lock().expect("history lock").context_for(exe, title, now_secs(), text)
         }
     }
 }
@@ -358,8 +359,8 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
         let state = app.state::<AppState>();
         match captured {
             Ok((text, focus)) => {
-                let context = context_for(&app, &target).await;
-                let session = Session { target, original: Some(text.clone()), focus, context: context.clone(), _token: token };
+                let context = context_for(&app, &target, &text).await;
+                let session = Session { target, original: Some(text.clone()), focus, context: context.clone(), answers: vec![], _token: token };
                 let id = state.session.lock().expect("session lock").start(session);
                 show_popup(&app);
                 if focus == Focus::Editable {
@@ -370,7 +371,7 @@ pub fn start_session(app: &AppHandle, target: Target, token: GateToken<'static>)
                 }
             }
             Err(e) => {
-                let session = Session { target, original: None, focus: Focus::Unknown, context: None, _token: token };
+                let session = Session { target, original: None, focus: Focus::Unknown, context: None, answers: vec![], _token: token };
                 state.session.lock().expect("session lock").start(session);
                 show_error(&app, &e.to_string());
             }
@@ -417,8 +418,21 @@ fn current_original(state: &AppState) -> Option<(u64, String, Option<Conversatio
 #[tauri::command]
 async fn submit_answers(app: AppHandle, state: State<'_, AppState>, answers: Vec<Answer>) -> Result<(), String> {
     let Some((id, original, context)) = current_original(&state) else { return Err("no prompt to enhance".into()) };
+    if let Some(s) = state.session.lock().expect("session lock").current_mut(id) {
+        s.answers = answers.clone();
+    }
     run_enhance(app, id, original, answers, context).await;
     Ok(())
+}
+
+// None once the context is gone, so a second click on Remove sends nothing.
+pub fn take_context_for_rerun(
+    context: &mut Option<ConversationContext>,
+    original: Option<&str>,
+    answers: &[Answer],
+) -> Option<(String, Vec<Answer>)> {
+    context.take()?;
+    Some((original?.to_string(), answers.to_vec()))
 }
 
 #[tauri::command]
@@ -430,10 +444,12 @@ async fn drop_context(app: AppHandle, state: State<'_, AppState>, session: Optio
             None => slot.current().map(|(id, _)| id).ok_or("no prompt to enhance")?,
         };
         let s = slot.current_mut(id).ok_or("no prompt to enhance")?;
-        s.context = None;
-        (id, s.original.clone().ok_or("no prompt to enhance")?)
+        match take_context_for_rerun(&mut s.context, s.original.as_deref(), &s.answers) {
+            Some((text, answers)) => (id, text, answers),
+            None => return Ok(()),
+        }
     };
-    run_enhance(app, original.0, original.1, vec![], None).await;
+    run_enhance(app, original.0, original.1, original.2, None).await;
     Ok(())
 }
 
@@ -761,5 +777,21 @@ mod tests {
         let e = history_entry(&window, "add a blog", 42).unwrap();
         assert_eq!((e.exe.as_str(), e.title.as_str(), e.at, e.text.as_str()), ("chrome.exe", "Garden - Claude", 42, "add a blog"));
         assert!(history_entry(&Target::File("x".into()), "add a blog", 42).is_none());
+    }
+
+    #[test]
+    fn remove_keeps_the_answers_already_given() {
+        let mut context = Some(ConversationContext { first_prompt: Some("build a shop".into()), ..Default::default() });
+        let answers = vec![Answer { question_id: "q1".into(), question: "Which stack?".into(), text: Some("Rust".into()) }];
+        let (original, kept) = take_context_for_rerun(&mut context, Some("add a cart"), &answers).unwrap();
+        assert_eq!((original.as_str(), kept), ("add a cart", answers));
+        assert!(context.is_none());
+    }
+
+    #[test]
+    fn second_remove_does_not_run_again() {
+        let mut context = Some(ConversationContext { first_prompt: Some("build a shop".into()), ..Default::default() });
+        assert!(take_context_for_rerun(&mut context, Some("add a cart"), &[]).is_some());
+        assert!(take_context_for_rerun(&mut context, Some("add a cart"), &[]).is_none());
     }
 }

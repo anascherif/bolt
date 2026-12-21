@@ -384,6 +384,7 @@ $("qform").addEventListener("submit", (e) => {
 $("keep").addEventListener("click", keep);
 $("context-drop").addEventListener("click", () => {
   if (closing()) return;
+  changeView(() => show("loading", "Improving your prompt"));
   invoke("drop_context", { session: lastSession ?? null }).catch((e) =>
     render({ kind: "error", message: String(e), theme, session: lastSession }),
   );
