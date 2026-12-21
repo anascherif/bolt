@@ -544,9 +544,10 @@
    "what stack",
    "which technology",
    "tailwind",
-   "persist",
    "restart",
-   "public api"
+   "public api",
+   "launches",
+   "system preference"
   ],
   "context": {
    "title": "Recipe planner desktop app",

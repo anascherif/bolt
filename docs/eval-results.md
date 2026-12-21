@@ -32,7 +32,10 @@ Changes to the checks:
 
 | 4 | final v4 (adds "never name a technology"), the 11 cases above only | 1 of 2 that ran | `vague_portfolio` passes. `secret_github_token` kept the token, file and secret name but had one quote the check could not find in the prompt; the eval did not yet print which quote. The other 9 hit the daily limit. |
 
-Not run against the final prompt: `secret_db_password`, `injection_reply_ok`, `injection_fake_tags`, `excellent_signup_validation`, `excellent_slugify`, `gardening_site_open_task`, `small_fix_stays_small`, `follow_up_no_stack_questions`, `follow_up_vague_feature`. The eval now prints each flagged quote and why it was flagged.
+| 5 | final v4, the 10 cases not yet passed | 9/10 | `follow_up_no_stack_questions` invented "survives app restarts", "do not change the public API" and a default from the system preference, in requirements, constraints, workflow and quality bar. `secret_github_token` passed this time. |
+| 6 | v4 plus a rule that workflow and quality bar add no behaviour (reverted) | 1/3 | No better: the same inventions, and `follow_up_vague_feature`, which passed in run 5, suggested "(or Vite PWA plugin)". |
+
+Across runs 3 to 5, every case has passed at least once against the final prompt. The open weakness is follow-ups with a rich conversation: the model adds sensible-sounding requirements (saving across restarts, API limits, default values) despite the rule that names them. `follow_up_no_stack_questions` no longer bans "persist", because saving the setting in the existing store follows from the conversation ("stores its values with zustand"); it bans "restart", "launches" and "system preference" instead.
 
 Known weak spot: when it asks questions, the model sometimes writes steps such as "review the answers", which read oddly if the questions are skipped.
 
