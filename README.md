@@ -1,114 +1,140 @@
-# Bolt
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="bolt" width="260">
+  </picture>
+</p>
 
-A small Windows tray app. Type a prompt anywhere (Claude Desktop, claude.ai in a browser, Claude Code), press a hotkey, and it rewrites the prompt into a clear, structured one. A popup shows what changed and lets you keep or discard the result.
+<h3 align="center">Turn a rough prompt into the one a senior prompt engineer would write.<br>One hotkey, in any app.</h3>
 
-The rewrite adds expert structure but never facts:
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-17181c" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-17181c" alt="Built with Rust and Tauri 2">
+  <img src="https://img.shields.io/badge/model-free%20tier-e8b931" alt="Runs on a free model tier">
+  <img src="https://img.shields.io/badge/secrets-never%20sent-e8b931" alt="Secrets are never sent">
+</p>
 
-- **Bolt may add:** a role, the goal, who decides what you left open, a workflow, a quality bar and what to report when done, sized to the task. A one-line bug fix stays short; "create a website for gardening" gets the full structure.
-- **Bolt never adds:** technologies, features, design choices, numbers or audiences you did not mention.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="docs/how-it-works.md">How it works</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
 
-When something is missing, one of three things happens:
+<p align="center">
+  <img src="docs/assets/popup-light.png" alt="Bolt's popup in a chat app: the improved prompt, what changed, Keep and Discard" width="49%">
+  <img src="docs/assets/popup-terminal.png" alt="Bolt's dark panel in Claude Code: a follow-up that already knows the project's stack" width="49%">
+</p>
 
-- Choices an expert can make (audience, visual direction, technical approach) are handed to the assistant, with "state your assumptions".
-- Facts only you know, such as your business's details, are asked in the popup.
-- Questions you skip are passed on as "Before you start, ask me about: ...".
+You type `create a website about gardening` into Claude, ChatGPT or Claude Code. You press `Ctrl+Shift+Space`. A couple of seconds later the box holds a prompt with a role, a goal, a work plan, a quality bar and a finish line, and the assistant knows which decisions are its own. You press `Ctrl+Enter` and send it.
 
-Every section Bolt adds is listed in "What changed".
+<details>
+<summary><b>See the full rewrite of "create a website about gardening"</b></summary>
 
-## Conversation context
+```xml
+<role>
+Act as an experienced web designer and developer who builds real products for real people.
+</role>
 
-Mid-conversation, Bolt knows what you are already working on, so it does not ask for the stack again or treat a follow-up as a new task. When context was used, the result shows "Follow-up to: ..." with a Remove button that redoes the rewrite without it.
+<task>
+Build a complete, engaging website about gardening.
+</task>
 
-- **In Claude Code (Ctrl+G),** Bolt reads, on your machine:
-  - the conversation's transcript under `~/.claude/projects`: its first lines and its last 2 MB
-  - the project folder's manifest files, such as `Cargo.toml` and `package.json`
-- **In other apps,** Bolt remembers the prompts you kept in the same window (same app and window title) in `%APPDATA%\bolt\history.jsonl`. It keeps the last 200, with secrets replaced by `[secret removed]`. A gap of more than 45 minutes starts a new conversation. Claude Desktop shows the same title for every chat, so switching chats there within 45 minutes can give the wrong context: use Remove.
+<goal>
+Give the site a clear purpose and make it genuinely useful to people interested in gardening.
+</goal>
 
-What is sent to the backend with your prompt, at most about 4,000 characters, with secrets replaced as for the prompt:
+<autonomy>
+You decide the audience, the concept, the content, the features, the visual direction and the technical approach. State each assumption in one line before you start, then keep going. Ask me only if a decision cannot reasonably be made from the project and this prompt.
+</autonomy>
 
-- the conversation's title
-- your first prompt and up to three recent ones
-- the end of the last reply
-- the project's manifest file names and up to 15 library names from each
+<workflow>
+- Inspect any existing assets or guidelines before starting.
+- Define a focused concept and the main needs of the garden-enthusiast audience.
+- Design and build the site, following best practices and the chosen technical stack.
+- Review the result for content completeness, navigation clarity, responsiveness and accessibility, and fix any issues.
+</workflow>
 
-During a follow-up the popup asks no questions: anything still open goes under "Before you start, ask me about".
+<quality_bar>
+- A distinctive visual identity that fits gardening, not a generic template.
+- All pages contain real, relevant content; no placeholder text.
+- Clear navigation and easy completion of key tasks.
+- Accessible from the start: readable text, keyboard operability, meaningful labels, sufficient contrast.
+- Works well on both small and large screens.
+- Maintainable code that follows common conventions and does not add unnecessary complexity.
+</quality_bar>
+
+<completion>
+When finished, list the files you created or modified, explain how to run or view the site, and briefly summarise the concept, major features, and any remaining open items.
+</completion>
+```
+
+This is unedited output from Bolt's quality test suite.
+</details>
+
+## What it does
+
+**Works where you already type.** Claude Desktop, claude.ai or any chat in the browser, any text box on Windows. In Claude Code, set Bolt as the editor and press `Ctrl+G`.
+
+**Adds expertise, never your decisions.** Bolt adds what a senior prompt engineer would: a role, the goal, a workflow, a quality bar, a finish line and the engineering safeguards an expert insists on. It never picks your stack, your features or your design. For anything people look at, the assistant gets full creative freedom and is asked for something distinctive, not a template.
+
+**Sized to the task.** A one-line bug fix stays one line plus a finish line. A vague idea gets the full structure.
+
+**Knows your conversation.** Mid-conversation, Bolt reads what you are already building (the Claude Code transcript and your project's `package.json` or `Cargo.toml`), so a follow-up never asks for the stack again. The popup shows "Follow-up to: ..." with a one-click Remove.
+
+**Checks its own work.** Every change is listed. A change that claims to quote you but does not is flagged. A file path, URL, ticket ID or piece of code you wrote that went missing is flagged too.
+
+**Asks only what only you know.** "A website for my bakery" gets up to four short questions about your bakery. Skip them and the assistant is told to ask you before it starts.
+
+**Free and light.** Runs on Groq's free tier. The app itself is a few MB of native Rust; the popup is preloaded so it opens instantly.
 
 ## How it works
 
-1. Press `Ctrl+Shift+Space` with the cursor in a text box. If the cursor is not in a text box (for example on a web page), the popup shows what was copied and asks before sending anything. The first press after Chrome or Claude Desktop starts asks too, even in a text box: both are built on Chromium, which only reports the text box after focus has moved once.
-2. The app copies the text (your clipboard is restored afterwards), removes secrets such as API keys and passwords, and sends it to a free model.
-3. The popup shows either a few questions or the result:
-   - "What changed" lists every change. A change whose quote cannot be found in your text is marked "Not in your text". A file path, URL, ticket ID (such as `AUTH-123`), secret or piece of code in backticks that you wrote but the result left out is marked "Left out".
-   - The result is editable.
-   - Keep (`Ctrl+Enter`) replaces your text. Discard (`Esc`) leaves it as it was, with the cursor at the end. If you switched window or tab in the meantime, Keep puts the result on the clipboard instead of pasting it. After "Send this text?", the result is pasted and also left on the clipboard.
+![How Bolt rewrites a prompt: capture, remove secrets, add context, cache, free model, check every change, popup](docs/assets/architecture.svg)
 
-Where the popup appears depends on where you typed. In a chat box (Claude Desktop, claude.ai, any other app) it is a white card attached to the box: above it when there is room, otherwise below, pointing at it, and shorter with its content scrolling when the box leaves little room on either side. When the box cannot be found it opens near the mouse pointer. In Claude Code (Ctrl+G) and for the terminal message it is a dark panel docked along the bottom of the terminal window. It slides in and fades out; with Windows' "Animation effects" turned off it appears and closes without motion. WebView2 reads that setting when Bolt starts, so after changing it, restart Bolt from the tray.
-
-The hotkey does nothing harmful in a terminal (Windows Terminal, cmd, PowerShell and others): it shows a message instead, because the Ctrl+C it would send stops the running program. It cannot recognise the VS Code integrated terminal, so do not press it there.
-
-Backends are tried in this order, moving to the next when one fails or hits its rate limit:
-
-| Backend | Model | Notes |
-|---|---|---|
-| Groq | `openai/gpt-oss-120b` | About one second per prompt. Free tier: 100 requests a day and about 8,000 tokens a minute, so roughly 2 prompts a minute. |
-| OpenRouter | your `:free` models | Optional, off unless you add a key and models. |
-
-OpenCode (`big-pickle`, through the local `opencode` CLI) is still built in but not in the default order: its free gateway refuses free models for custom agents (see [docs/eval-results.md](docs/eval-results.md)), so it fails after up to about 90 s. Add `"opencode"` to `backend_order` to try it again.
-
-Results are cached, so enhancing the same text twice does not spend a request.
-
-## Memory
-
-Measured on 2026-12-19 after 5 minutes idle (release build):
-
-| Part | Private memory | Working set |
-|---|---|---|
-| `bolt.exe` | 4.7 MB | 38.4 MB |
-| WebView2 for the popup (6 processes) | 132.2 MB | 329.4 MB |
-
-The popup's web view is created at start and kept hidden so it opens instantly. Creating it only when the hotkey is pressed would free the WebView2 memory while idle, at the cost of a slower first frame.
+Everything except the model call happens on your PC. Secrets are replaced with placeholders before the request and put back after it. The model must answer in a fixed JSON contract, which Bolt verifies before showing you anything. The full details are in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Install
 
-1. Run `Bolt_0.1.0_x64-setup.exe`. It installs to `%LOCALAPPDATA%\Bolt` for your user only.
-2. Get a free Groq key at https://console.groq.com/keys.
-3. Right-click the tray icon, choose `Set API keys...`, and paste the key. Keys are stored in Windows Credential Manager, never in a file. If `GROQ_API_KEY` is set in your environment, it is imported on first start.
-4. Optional: tick `Start with Windows` in the tray menu.
+1. Download `Bolt_0.1.0_x64-setup.exe` from [Releases](https://github.com/anascherif/bolt/releases) and run it. It installs for your user only, no admin rights needed.
+2. Get a free Groq API key at [console.groq.com/keys](https://console.groq.com/keys).
+3. Right-click the tray icon, choose **Set API keys...**, and paste it. Keys go to Windows Credential Manager, never to a file.
+4. Optional: tick **Start with Windows** in the tray menu.
 
-## Claude Code
+| Where | Shortcut |
+|---|---|
+| Any app | `Ctrl+Shift+Space` in a text box |
+| Claude Code | `Ctrl+G` once Bolt is your editor ([setup](docs/claude-code-setup.md)) |
+| In the popup | `Ctrl+Enter` keep, `Esc` discard |
 
-Ctrl+A does not select the input in a terminal, so Claude Code uses its external editor instead: set `EDITOR` to the enhancer and press Ctrl+G. See [docs/claude-code-setup.md](docs/claude-code-setup.md).
-
-## Configuration
-
-`%APPDATA%\bolt\config.toml`, opened from the tray menu. A config from the earlier name, `%APPDATA%\prompt-enhancer`, is moved there on first start. Restart the app after changing it. Setting `PE_CONFIG_DIR` makes the app use another folder for its config and cache; the tests use this.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `hotkey` | `"Ctrl+Shift+Space"` | Global shortcut |
-| `backend_order` | `["groq", "openrouter"]` | Order in which backends are tried |
-| `opencode_models` | `["big-pickle", "deepseek-v4.1-flash-free"]` | OpenCode models, in order, used only if `"opencode"` is in `backend_order` |
-| `openrouter_models` | `[]` | Up to 3 models ending in `:free` |
-| `output_format` | `"xml"` | `"xml"` or `"markdown"` |
-| `ask_questions` | `true` | Ask before rewriting a vague prompt |
-| `max_questions` | `4` | 1 to 4 |
-| `working_rules` | `true` | Add "ask before assuming, list assumptions, verify" when the result has no workflow or finish line of its own |
-| `use_context` | `true` | Send a short digest of the conversation with the prompt (see Conversation context). `false` sends none and records no history |
-| `keep_history` | `true` | Record kept prompts in `history.jsonl` for follow-ups in chat apps |
-| `disabled_apps` | `[]` | Exe names where the hotkey does nothing, such as `"chrome.exe"` |
-| `fallback_editor` | `"notepad.exe"` | Editor used when `--edit` gets a file that is not a Claude Code prompt |
+Settings live in `%APPDATA%\bolt\config.toml`: the hotkey, backends, XML or Markdown output, questions on or off, and more. See [docs/configuration.md](docs/configuration.md).
 
 ## Privacy
 
-- API keys, tokens, passwords and private keys are replaced with placeholders such as `[[SECRET_1]]` before anything is sent, and put back in the result on your machine.
-- Your prompt text is sent to the backend that answers: Groq or OpenRouter (or OpenCode, if you add it), under their own terms. OpenCode says Big Pickle prompts "may be used to improve the model". `deepseek-v4.1-flash-free` on OpenCode is zero-retention.
-- OpenCode runs in its own folder under `%APPDATA%\bolt\sandbox`, with every tool turned off. It does not see your files, your OpenCode history or your skills.
+- API keys, tokens, passwords and private keys are replaced with placeholders such as `[[SECRET_1]]` before anything leaves your PC, and restored in the result on your PC.
+- Your prompt, and at most about 4,000 characters of conversation context, go to the model provider that answers (Groq, or OpenRouter if you add it) under its own terms. Turn context off with `use_context = false`.
+- No account, no telemetry, no server of ours.
 
-## Development
+## Quality
+
+Bolt ships with a quality test suite of 24 real prompts: vague ideas, precise code fixes, leaked secrets, prompt injections and mid-conversation follow-ups. Each one checks that nothing you wrote is lost, no secret is sent, and no stack or design is invented. Results, including what still fails, are in [docs/eval-results.md](docs/eval-results.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Good places to start:
+
+- macOS and Linux support (the capture and window code is Windows-only today)
+- recognising the VS Code integrated terminal
+- more backends, including local models
+- new test cases in `prompts/eval/cases.json` for prompts Bolt handles badly
 
 ```
 cd src-tauri
-cargo test --lib            # unit tests
-cargo run --bin eval -- --backend groq   # 24-case quality check, uses about 30 Groq requests
-cargo tauri build           # installer in target/release/bundle/nsis
+cargo test                               # 196 unit tests
+node ../tests/ui/format.test.cjs         # popup tests
+cargo run --bin eval -- --backend groq   # quality suite, about 30 Groq requests
+cargo tauri build --bundles nsis         # installer in target/release/bundle/nsis
 ```
+
+The system prompt is [prompts/enhancer.v4.md](prompts/enhancer.v4.md). The diagram and logo are generated by [tools/readme-art](tools/readme-art); the diagram's handwriting font is Kalam (SIL Open Font License).
