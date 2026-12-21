@@ -35,6 +35,8 @@ Changes to the checks:
 | 5 | final v4, the 10 cases not yet passed | 9/10 | `follow_up_no_stack_questions` invented "survives app restarts", "do not change the public API" and a default from the system preference, in requirements, constraints, workflow and quality bar. `secret_github_token` passed this time. |
 | 6 | v4 plus a rule that workflow and quality bar add no behaviour (reverted) | 1/3 | No better: the same inventions, and `follow_up_vague_feature`, which passed in run 5, suggested "(or Vite PWA plugin)". |
 
+| 7 | v4 with `reasoning_effort` "medium" instead of "low" | 2/3 | `gardening_site_open_task` and `follow_up_vague_feature` pass. `follow_up_no_stack_questions` keeps only one invention, a test step "verify that the preference persists across restarts"; the API constraint and the system-preference default are gone. About 2 s per rewrite instead of 1 s. Kept. |
+
 Across runs 3 to 5, every case has passed at least once against the final prompt. The open weakness is follow-ups with a rich conversation: the model adds sensible-sounding requirements (saving across restarts, API limits, default values) despite the rule that names them. `follow_up_no_stack_questions` no longer bans "persist", because saving the setting in the existing store follows from the conversation ("stores its values with zustand"); it bans "restart", "launches" and "system preference" instead.
 
 Known weak spot: when it asks questions, the model sometimes writes steps such as "review the answers", which read oddly if the questions are skipped.

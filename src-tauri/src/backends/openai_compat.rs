@@ -72,7 +72,7 @@ impl OpenAiCompat {
                 "messages": messages,
                 "response_format": {"type": "json_object"},
                 "temperature": 0.2,
-                "reasoning_effort": "low",
+                "reasoning_effort": "medium",
                 "max_completion_tokens": budget,
             }),
             Flavor::OpenRouter { models } => json!({
@@ -192,7 +192,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
             .and(header("authorization", "Bearer k"))
-            .and(body_partial_json(json!({"model": "openai/gpt-oss-120b", "reasoning_effort": "low", "response_format": {"type": "json_object"}})))
+            .and(body_partial_json(json!({"model": "openai/gpt-oss-120b", "reasoning_effort": "medium", "response_format": {"type": "json_object"}})))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(ok_body())
