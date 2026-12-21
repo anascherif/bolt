@@ -37,6 +37,10 @@ Changes to the checks:
 
 | 7 | v4 with `reasoning_effort` "medium" instead of "low" | 2/3 | `gardening_site_open_task` and `follow_up_vague_feature` pass. `follow_up_no_stack_questions` keeps only one invention, a test step "verify that the preference persists across restarts"; the API constraint and the system-preference default are gone. About 2 s per rewrite instead of 1 s. Kept. |
 
+| 8 | v4.1: engineering safeguards allowed (survives restarts, public interfaces keep working, sensible defaults); design, stack and features stay with the person or the assistant; visual work asks for a distinctive design, not a template | 5 runs: 3/5 | Dark mode follow-up passes and keeps "persists across app restarts". Gardening passes 2 of 3 and carries "full creative freedom over the design ... distinctive and memorable, not a generic template"; the third run asked 4 questions. Gym wrote "mobile app" in the role, as in earlier runs. |
+
+The follow-up tests no longer ban "restart", "public api", "launches" or "system preference": on 2026-12-21 the person said engineering safeguards like these are welcome, and only design decisions must be left to the assistant.
+
 Across runs 3 to 5, every case has passed at least once against the final prompt. The open weakness is follow-ups with a rich conversation: the model adds sensible-sounding requirements (saving across restarts, API limits, default values) despite the rule that names them. `follow_up_no_stack_questions` no longer bans "persist", because saving the setting in the existing store follows from the conversation ("stores its values with zustand"); it bans "restart", "launches" and "system preference" instead.
 
 Known weak spot: when it asks questions, the model sometimes writes steps such as "review the answers", which read oddly if the questions are skipped.

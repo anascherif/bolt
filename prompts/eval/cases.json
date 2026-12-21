@@ -543,11 +543,7 @@
    "which stack",
    "what stack",
    "which technology",
-   "tailwind",
-   "restart",
-   "public api",
-   "launches",
-   "system preference"
+   "tailwind"
   ],
   "context": {
    "title": "Recipe planner desktop app",
@@ -570,7 +566,6 @@
   "forbidden": [
    "vite pwa",
    "workbox",
-   "public api",
    "e.g."
   ],
   "context": {

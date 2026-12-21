@@ -154,7 +154,8 @@ fn main() {
         let final_outcome = match first {
             Ok(EnhanceOutcome::Questions { questions }) => {
                 if case.expect != "questions" {
-                    reasons.push(format!("asked {} questions", questions.len()));
+                    let asked: Vec<&str> = questions.iter().map(|q| q.text.as_str()).collect();
+                    reasons.push(format!("asked {asked:?}"));
                 }
                 let skipped = questions
                     .iter()
