@@ -94,3 +94,16 @@ Checked live on the installed build, against a test window of our own (BoltTarge
 Checked in the preview only: Tab order matches the shown order in all four views and both themes; the editor focus ring is 4.7:1 on the editor and 5.0:1 on the card; error and preview text open at the top; each new state reports its height; a short grant holds across states of one session.
 
 Not checked: two monitors with different scaling (no second monitor), and an implausible box rectangle with the cursor on another monitor.
+
+## Conversation context and prompt v4 (2026-12-21)
+
+Installed build from branch `context-craft`.
+
+- Claude Code, by the user: a new request typed mid-conversation, then Ctrl+G. The popup showed "Follow-up to: ..." with Remove, and the rewrite asked no start-of-task questions such as the stack. Pass.
+- Popup preview, light and terminal themes: the chip shows the label, and Remove calls `drop_context` with the session id. Pass.
+
+Not checked:
+- Remove in the installed app (preview only).
+- A second prompt in a chat app (Claude Desktop, a browser chat), where context comes from Bolt's own history of kept prompts.
+- Whether Claude Code passes `CLAUDE_CODE_SESSION_ID` to the editor. Bolt falls back to the newest conversation file of the folder changed in the last 10 minutes, so two conversations open in one folder could pick the wrong one.
+- Scripted Ctrl+G could not open Claude Code's editor (sent by SendKeys and by keybd_event, 3 runs), and Node does not start a `.cmd` file as the editor, so this check needs a person.
