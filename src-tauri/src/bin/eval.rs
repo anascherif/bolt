@@ -171,7 +171,7 @@ fn main() {
             Err(e) => Err(e),
         };
         let backend_name = match final_outcome {
-            Ok(EnhanceOutcome::Result { text, flags, backend, .. }) => {
+            Ok(EnhanceOutcome::Result { text, changes, flags, backend, .. }) => {
                 let _ = std::fs::write(log_dir.join(format!("{}.txt", case.id)), &text);
                 for k in &case.must_keep {
                     if !text.contains(k.as_str()) {
@@ -193,8 +193,9 @@ fn main() {
                         reasons.push(format!("invented {f:?}"));
                     }
                 }
-                if !flags.is_empty() {
-                    reasons.push(format!("{} flagged quotes", flags.len()));
+                for f in &flags {
+                    let quote = changes.get(f.change_index).and_then(|c| c.source_quote.as_deref()).unwrap_or("");
+                    reasons.push(format!("flagged {quote:?} ({})", f.reason));
                 }
                 for s in &case.must_have_sections {
                     if !text.contains(&format!("<{s}>")) {

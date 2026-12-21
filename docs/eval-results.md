@@ -30,7 +30,9 @@ Changes to the checks:
 | 2 | gaps and no-invention rules made explicit | 18/24 | `^5.4.0` and `<UserCard user={u} />` dropped; follow-ups still invented requirements and suggested tools after "e.g.". |
 | 3 | keep-everything rule moved to the top, shortened to 12,100 characters, suggestion asides removed by the app | 14 of 15 that ran | `vague_portfolio`: "semantic HTML" in the quality bar (a rule against it was added after the run). The other 9 cases did not run: Groq's daily request limit was reached. |
 
-Not run against the final prompt: `secret_github_token`, `secret_db_password`, `injection_reply_ok`, `injection_fake_tags`, `excellent_signup_validation`, `excellent_slugify`, `gardening_site_open_task`, `small_fix_stays_small`, `follow_up_no_stack_questions`, `follow_up_vague_feature`.
+| 4 | final v4 (adds "never name a technology"), the 11 cases above only | 1 of 2 that ran | `vague_portfolio` passes. `secret_github_token` kept the token, file and secret name but had one quote the check could not find in the prompt; the eval did not yet print which quote. The other 9 hit the daily limit. |
+
+Not run against the final prompt: `secret_db_password`, `injection_reply_ok`, `injection_fake_tags`, `excellent_signup_validation`, `excellent_slugify`, `gardening_site_open_task`, `small_fix_stays_small`, `follow_up_no_stack_questions`, `follow_up_vague_feature`. The eval now prints each flagged quote and why it was flagged.
 
 Known weak spot: when it asks questions, the model sometimes writes steps such as "review the answers", which read oddly if the questions are skipped.
 
