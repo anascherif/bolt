@@ -1,9 +1,8 @@
 {
   "name": "bolt-readme-art",
   "private": true,
-  "description": "Generates docs/assets/architecture.svg (node diagram.cjs ../../docs/assets/architecture.svg) and the logos (python logo.py)",
+  "description": "Generates docs/assets/architecture.svg and docs/assets/architecture.excalidraw (node diagram.cjs ../../docs/assets) and the logos (python logo.py)",
   "dependencies": {
-    "@fontsource/kalam": "^5.0.0",
     "roughjs": "^4.6.6"
   }
 }
