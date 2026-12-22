@@ -479,8 +479,8 @@ mod tests {
     #[test]
     fn slug_matches_claude_code() {
         assert_eq!(
-            slug(Path::new(r"C:\Users\DELL 5420\Desktop\shelfsense")),
-            "C--Users-DELL-5420-Desktop-shelfsense"
+            slug(Path::new(r"C:\Users\Jane Doe\Desktop\recipes")),
+            "C--Users-Jane-Doe-Desktop-recipes"
         );
     }
 

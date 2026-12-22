@@ -3,4 +3,3 @@ src-tauri/target/
 spike/results/
 node_modules/
 *.log
-.superpowers/

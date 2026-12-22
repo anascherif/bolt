@@ -99,7 +99,7 @@ Not checked: two monitors with different scaling (no second monitor), and an imp
 
 Installed build from branch `context-craft`.
 
-- Claude Code, by the user: a new request typed mid-conversation, then Ctrl+G. The popup showed "Follow-up to: ..." with Remove, and the rewrite asked no start-of-task questions such as the stack. Pass.
+- Claude Code, by hand: a new request typed mid-conversation, then Ctrl+G. The popup showed "Follow-up to: ..." with Remove, and the rewrite asked no start-of-task questions such as the stack. Pass.
 - Popup preview, light and terminal themes: the chip shows the label, and Remove calls `drop_context` with the session id. Pass.
 
 Not checked:
